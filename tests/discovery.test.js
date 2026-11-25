@@ -61,3 +61,92 @@ test('given npm metadata, when parsed, then the version and required inputs are 
 	input.packages[0].environmentVariables = [{ name: 'TOKEN', isRequired: true }];
 	assert.deepEqual(serverCandidates(input, 'server.json')[0].requiredEnv, ['TOKEN']);
 });
+
+test('given repository metadata, when read, then raw file URLs are used', async () => {
+	const original = globalThis.fetch; const urls = [];
+	try {
+		globalThis.fetch = async url => {
+			const address = String(url); urls.push(address);
+			if (address === 'https://raw.githubusercontent.com/owner/repo/HEAD/server.json') return new Response(JSON.stringify({ name: 'io.github.owner/server', description: 'Test', version: '1.0.0', packages: [{ registryType: 'npm', identifier: 'pkg', version: '1.0.0', transport: { type: 'stdio' } }] }));
+			if (address.includes('registry.npmjs.org')) return Response.json({ bin: { pkg: './index.js' } });
+			return new Response(null, { status: 404 });
+		};
+		const [candidate] = await createDiscovery().readServerManifest(repository('owner/repo'));
+		assert.ok(urls.includes('https://raw.githubusercontent.com/owner/repo/HEAD/server.json'));
+		assert.equal(candidate.name, 'server');
+	} finally { globalThis.fetch = original; }
+});
+
+test('given one published npm executable, when discovered, then the candidate is corroborated', async () => {
+	const original = globalThis.fetch;
+	try {
+		globalThis.fetch = async url => {
+			const address = String(url);
+			if (address === 'https://raw.githubusercontent.com/owner/repo/HEAD/package.json') return new Response(JSON.stringify({ name: 'pkg', bin: { pkg: 'dist/index.js' } }));
+			if (address.startsWith('https://raw.githubusercontent.com/')) return new Response(null, { status: 404 });
+			if (address.includes('registry.npmjs.org')) return Response.json({ 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': { repository: { url: 'git+https://github.com/owner/repo.git' }, bin: { pkg: 'dist/index.js' } } } });
+			return new Response(null, { status: 404 });
+		};
+		const [candidate] = await createDiscovery().findPackageCandidates(repository('owner/repo'));
+		assert.equal(candidate.authoritative, false);
+		assert.equal(candidate.corroborated, true);
+		assert.deepEqual(candidate.server.args, ['-y', '--package', 'pkg@1.0.0', 'pkg']);
+	} finally { globalThis.fetch = original; }
+});
+
+test('given multiple published npm executables, when discovered, then the candidate is not corroborated', async () => {
+	const original = globalThis.fetch;
+	try {
+		globalThis.fetch = async url => {
+			const address = String(url);
+			if (address === 'https://raw.githubusercontent.com/owner/repo/HEAD/package.json') return new Response(JSON.stringify({ name: 'pkg', bin: { one: 'a', two: 'b' } }));
+			if (address.startsWith('https://raw.githubusercontent.com/')) return new Response(null, { status: 404 });
+			if (address.includes('registry.npmjs.org')) return Response.json({ 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': { repository: { url: 'https://github.com/owner/repo' }, bin: { one: 'a', two: 'b' } } } });
+			return new Response(null, { status: 404 });
+		};
+		const candidates = await createDiscovery().findPackageCandidates(repository('owner/repo'));
+		assert.equal(candidates.length, 2);
+		assert.ok(candidates.every(candidate => candidate.corroborated === false));
+	} finally { globalThis.fetch = original; }
+});
+
+test('given one published PyPI executable, when discovered, then the candidate is corroborated', async () => {
+	const original = globalThis.fetch;
+	try {
+		globalThis.fetch = async url => {
+			const address = String(url);
+			if (address === 'https://raw.githubusercontent.com/owner/repo/HEAD/pyproject.toml') return new Response('[project]\nname = "pkg"\n[project.scripts]\npkg = "pkg:main"\n');
+			if (address.startsWith('https://raw.githubusercontent.com/')) return new Response(null, { status: 404 });
+			if (address.includes('pypi.org')) return Response.json({ info: { version: '1.0.0', project_urls: { Repository: 'https://github.com/owner/repo' } } });
+			return new Response(null, { status: 404 });
+		};
+		const [candidate] = await createDiscovery().findPackageCandidates(repository('owner/repo'));
+		assert.equal(candidate.corroborated, true);
+		assert.deepEqual(candidate.server.args, ['--from', 'pkg==1.0.0', 'pkg']);
+	} finally { globalThis.fetch = original; }
+});
+
+test('given a GitHub API rate limit, when fetching, then the error is clear', async () => {
+	const original = globalThis.fetch;
+	try {
+		globalThis.fetch = async () => new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1700000000' } });
+		await assert.rejects(fetchJson('https://api.github.com/repos/owner/repo/contents/cmd'), /rate limit.*GITHUB_TOKEN/);
+	} finally { globalThis.fetch = original; }
+});
+
+test('given GITHUB_TOKEN, when listing Go commands, then the token is sent', async () => {
+	const originalFetch = globalThis.fetch; const originalToken = process.env.GITHUB_TOKEN; const seen = [];
+	try {
+		process.env.GITHUB_TOKEN = 'token-value';
+		globalThis.fetch = async (url, init) => {
+			const address = String(url);
+			if (address === 'https://raw.githubusercontent.com/owner/repo/HEAD/go.mod') return new Response('module github.com/owner/repo\n');
+			if (address.startsWith('https://raw.githubusercontent.com/')) return new Response(null, { status: 404 });
+			if (address.includes('api.github.com')) { seen.push(init?.headers?.authorization); return Response.json([{ type: 'dir', name: 'server' }]); }
+			return new Response(null, { status: 404 });
+		};
+		const [candidate] = await createDiscovery().findPackageCandidates(repository('owner/repo'));
+		assert.deepEqual(seen, ['Bearer token-value']);
+		assert.equal(candidate.server.args[1], 'github.com/owner/repo/cmd/server@latest');
+	} finally { globalThis.fetch = originalFetch; if (originalToken === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = originalToken; }
+});

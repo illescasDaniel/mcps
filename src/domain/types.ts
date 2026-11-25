@@ -44,6 +44,8 @@ export interface Candidate {
 	package?: PackageCandidate;
 	/** Inferred candidates require confirmation even when unique. */
 	authoritative: boolean;
+	/** A single published package executable with a matching repository URL and pinned version. */
+	corroborated?: boolean;
 	pinned: boolean;
 }
 

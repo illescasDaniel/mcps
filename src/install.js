@@ -1,5 +1,5 @@
-/** @type {import('./domain/types.js').Agent[]} */
-const supported = ['codex', 'claude-code', 'opencode', 'cursor', 'gemini-cli'];
+import { normalizeAgent, supportedAgents } from './agents.js';
+
 /** @param {import('./domain/types.js').InputDescriptor} input */
 const asSecret = input => ({ ...input, isSecret: true, variables: Object.fromEntries(Object.entries(input.variables || {}).map(([key, value]) => [key, { ...value, isSecret: true }])) });
 
@@ -25,7 +25,8 @@ async function resolveValue(label, descriptor, interaction, yes) {
 /** @param {import('./domain/types.js').InstallRequest} request @param {import('./ports/index.js').InstallPorts} ports @returns {Promise<import('./domain/types.js').InstallResult>} */
 export async function install(request, ports) {
 	const { discovery, interaction, runtime, config } = ports;
-	if (request.agents.some(agent => !supported.includes(agent))) throw new Error('Invalid agent');
+	const agents = request.agents.map(normalizeAgent);
+	if (agents.some(agent => !supportedAgents.includes(agent))) throw new Error('Invalid agent');
 	if (Object.keys(request.env).some(key => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) throw new Error('Invalid environment key');
 	/** @type {import('./domain/types.js').Candidate} */
 	let candidate;
@@ -48,7 +49,8 @@ export async function install(request, ports) {
 				for (;;) { const arg = await interaction.inputValue('Argument (blank to finish)'); if (!arg) break; args.push(arg); }
 				candidates = [{ name: request.name || source.name, source: 'interactive command', evidence: [source.url], requires: [], authoritative: true, pinned: true, server: { type: 'stdio', command, args, env: {} } }];
 			}
-			if (candidates.length > 1 || !candidates[0].authoritative || !candidates[0].pinned) {
+			const trusted = candidates[0].authoritative || candidates[0].corroborated;
+			if (candidates.length > 1 || !trusted || !candidates[0].pinned) {
 				if (request.yes || !interaction.isInteractive()) throw new Error('Candidate requires interactive confirmation or explicit command');
 				const chosen = await interaction.chooseCandidate(candidates);
 				if (!chosen) throw new Error('Cancelled');
@@ -56,12 +58,13 @@ export async function install(request, ports) {
 			} else candidate = candidates[0];
 		}
 	}
+	if (candidate.corroborated) interaction.report('Using corroborated package metadata; no server.json or mcps.json found.');
 	if (request.name) candidate = { ...candidate, name: request.name };
 	if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(candidate.name)) throw new Error('Invalid server name');
 	if (candidate.package) {
 		if (candidate.server.type !== 'stdio') throw new Error('Package requires stdio transport');
 		const pkg = candidate.package; let executable;
-		if (candidate.executables?.length === 1 && pkg.registryType === 'npm') executable = candidate.executables[0];
+		if (candidate.executables?.length === 1) executable = candidate.executables[0];
 		else {
 			if (request.yes || !interaction.isInteractive() || !interaction.inputValue) throw new Error('Executable requires selection or an explicit --command');
 			executable = await interaction.inputValue(`Executable${candidate.executables?.length ? ` (${candidate.executables.join(', ')})` : ''}`);
@@ -103,11 +106,11 @@ export async function install(request, ports) {
 	const launch = candidate.server.type === 'stdio' ? candidate.server.command : null;
 	if (launch && !await runtime.hasExecutable(launch)) throw new Error(`Missing launch runtime: ${launch}`);
 	for (const executable of candidate.requires) if (!await runtime.hasExecutable(executable)) interaction.report(`Missing prerequisite: ${executable}`);
-	let selected = request.agents;
+	let selected = agents;
 	if (!selected.length) {
-		const detected = (await runtime.detectAgents(request.scope)).filter(x => supported.includes(x));
+		const detected = (await runtime.detectAgents(request.scope)).filter(x => supportedAgents.includes(x));
 		if (request.yes) selected = detected;
-		else if (interaction.isInteractive()) selected = await interaction.chooseAgents(supported, detected) || [];
+		else if (interaction.isInteractive()) selected = await interaction.chooseAgents(supportedAgents, detected) || [];
 		if (!selected.length) throw new Error('No agents selected');
 	}
 	const summary = candidate.server.type === 'stdio' ? `${candidate.server.command} ${candidate.server.args.map((arg, i) => candidate.sensitiveArgs?.includes(i) ? '[redacted]' : arg).join(' ')}; environment keys: ${Object.keys(candidate.server.env).join(', ')}` : `${candidate.server.type} ${new URL(candidate.server.url).origin}${new URL(candidate.server.url).pathname}; header keys: ${Object.keys(candidate.server.headers).join(', ')}`;

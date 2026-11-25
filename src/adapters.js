@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { agents, detectGlobalAgents, detectProjectAgents, listInstalledServers, upsertServer } from 'add-mcp';
 import TOML from '@iarna/toml';
 import { parse as parseJsonc } from 'jsonc-parser';
+import { supportedAgents } from './agents.js';
 
 /** @param {import('./domain/types.js').Server} server */
 function canonical(server) {
@@ -15,9 +16,7 @@ function canonical(server) {
 export const runtime = {
 	detectAgents: async scope => {
 		const detected = scope === 'global' ? await detectGlobalAgents() : detectProjectAgents();
-		/** @type {import('./domain/types.js').Agent[]} */
-		const supported = ['codex', 'claude-code', 'opencode', 'cursor', 'gemini-cli'];
-		return supported.filter(agent => detected.includes(agent));
+		return supportedAgents.filter(agent => detected.includes(agent));
 	},
 	hasExecutable: async name => {
 		for (const path of (process.env.PATH || '').split(delimiter)) {

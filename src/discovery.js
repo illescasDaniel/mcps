@@ -20,10 +20,11 @@ function checkInput(input) {
 
 const limit = 2 * 1024 * 1024;
 
-export async function fetchJson(url, optional = false) {
+/** @param {string} url @param {boolean} [optional] @param {Record<string, string>} [headers] @returns {Promise<string | null>} */
+export async function fetchText(url, optional = false, headers = {}) {
 	const start = new URL(url); let current = start; let response;
 	for (let redirects = 0; ; redirects++) {
-		response = await fetch(current, { signal: AbortSignal.timeout(10000), redirect: 'manual', headers: { accept: 'application/json' } });
+		response = await fetch(current, { signal: AbortSignal.timeout(10000), redirect: 'manual', headers: { accept: 'application/json, text/plain, */*', ...headers } });
 		if (![301, 302, 303, 307, 308].includes(response.status)) break;
 		if (redirects >= 5) throw new Error('Metadata redirect limit exceeded');
 		const location = response.headers.get('location');
@@ -33,12 +34,31 @@ export async function fetchJson(url, optional = false) {
 		current = next;
 	}
 	if (optional && response.status === 404) return null;
-	if (!response.ok) throw new Error(`Metadata request failed (${response.status})`);
+	if (!response.ok) {
+		if ((response.status === 403 || response.status === 429) && response.headers.get('x-ratelimit-remaining') === '0') {
+			const reset = Number(response.headers.get('x-ratelimit-reset'));
+			const when = Number.isFinite(reset) && reset > 0 ? `; retry after ${new Date(reset * 1000).toISOString()}` : '';
+			throw new Error(`GitHub API rate limit exceeded${when}; set GITHUB_TOKEN`);
+		}
+		throw new Error(`Metadata request failed (${response.status})`);
+	}
 	if (Number(response.headers.get('content-length')) > limit) throw new Error('Metadata exceeds size limit');
 	const chunks = []; let length = 0;
 	if (!response.body) throw new Error('Metadata response has no body');
 	for await (const chunk of response.body) { length += chunk.length; if (length > limit) throw new Error('Metadata exceeds size limit'); chunks.push(chunk); }
-	return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+	return Buffer.concat(chunks).toString('utf8');
+}
+
+/** @param {string} url @param {boolean} [optional] @param {Record<string, string>} [headers] @returns {Promise<any>} */
+export async function fetchJson(url, optional = false, headers = {}) {
+	const text = await fetchText(url, optional, headers);
+	return text === null ? null : JSON.parse(text);
+}
+
+/** @returns {Record<string, string>} */
+function githubHeaders() {
+	const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+	return token ? { authorization: `Bearer ${token}` } : {};
 }
 
 export function repository(source) {
@@ -120,10 +140,7 @@ export function createDiscovery(report = () => {}) {
 		return candidates;
 	}
 	async function file(repo, path) {
-		const json = await fetchJson(`https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/${path}`, true);
-		if (!json) return null;
-		if (json.encoding !== 'base64' || typeof json.content !== 'string' || json.size > limit) throw new Error('Invalid repository file');
-		return Buffer.from(json.content, 'base64').toString('utf8');
+		return fetchText(`https://raw.githubusercontent.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/HEAD/${path}`, true);
 	}
 	return {
 		resolve: async source => repository(source),
@@ -155,7 +172,8 @@ export function createDiscovery(report = () => {}) {
 					const latest = published?.['dist-tags']?.latest; const data = published?.versions?.[latest];
 					if (data && /^[0-9][A-Za-z0-9.+_-]*$/.test(latest || '') && sameRepo(typeof data.repository === 'string' ? data.repository : data.repository?.url)) {
 						const bins = typeof data.bin === 'string' ? [pkg.name.split('/').at(-1)] : Object.keys(data.bin || {});
-						for (const bin of bins) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) candidates.push({ name: bin, source: 'npm package metadata', evidence: [repo.url], requires: [], authoritative: false, pinned: true, server: { type: 'stdio', command: 'npx', args: ['-y', '--package', `${pkg.name}@${latest}`, bin], env: {} } });
+						const corroborated = bins.length === 1;
+						for (const bin of bins) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) candidates.push({ name: bin, source: 'npm package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, server: { type: 'stdio', command: 'npx', args: ['-y', '--package', `${pkg.name}@${latest}`, bin], env: {} } });
 					} else report('npm package missing or repository does not match');
 				}
 			}
@@ -165,13 +183,15 @@ export function createDiscovery(report = () => {}) {
 					const published = await fetchJson(`https://pypi.org/pypi/${encodeURIComponent(project.name)}/json`, true);
 					const urls = Object.values(published?.info?.project_urls || {});
 					if (/^[0-9][A-Za-z0-9.+_-]*$/.test(published?.info?.version || '') && urls.some(sameRepo)) {
-						for (const bin of Object.keys(project.scripts)) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) candidates.push({ name: bin, source: 'PyPI package metadata', evidence: [repo.url], requires: [], authoritative: false, pinned: true, server: { type: 'stdio', command: 'uvx', args: ['--from', `${project.name}==${published.info.version}`, bin], env: {} } });
+						const scripts = Object.keys(project.scripts);
+						const corroborated = scripts.length === 1;
+						for (const bin of scripts) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) candidates.push({ name: bin, source: 'PyPI package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, server: { type: 'stdio', command: 'uvx', args: ['--from', `${project.name}==${published.info.version}`, bin], env: {} } });
 					} else report('PyPI package missing or repository does not match');
 				}
 			}
 			if (mod) {
 				const moduleName = /^module\s+(\S+)/m.exec(mod)?.[1];
-				const entries = await fetchJson(`https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/cmd`, true);
+				const entries = await fetchJson(`https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/cmd`, true, githubHeaders());
 				if (Array.isArray(entries)) for (const entry of entries.slice(0, 100)) if (entry.type === 'dir' && /^[A-Za-z0-9][\w.-]*$/.test(entry.name) && moduleName && /^[A-Za-z0-9][A-Za-z0-9._~+\/-]*$/.test(moduleName) && !moduleName.split('/').some(x => x === '..' || x === '.')) candidates.push({ name: entry.name, source: 'Go cmd directory', evidence: [repo.url], requires: ['go'], authoritative: false, pinned: false, server: { type: 'stdio', command: 'go', args: ['run', `${moduleName}/cmd/${entry.name}@latest`], env: {} } });
 				if (Array.isArray(entries) && entries.length > 100) report('Go candidate limit reached');
 			}

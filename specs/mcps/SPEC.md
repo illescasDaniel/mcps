@@ -19,7 +19,7 @@ Fail before writes if resolution or required inputs are incomplete, ambiguous in
 
 ### Performance & resource budget
 
-Each network request has a 10-second timeout and a 2 MiB response limit; follow at most five redirects and inspect at most 100 candidate files or registry entries per resolution. Report limits or unavailable services clearly. No latency guarantee is made for third-party services.
+Each network request has a 10-second timeout and a 2 MiB response limit; follow at most five redirects and inspect at most 100 candidate files or registry entries per resolution. Report limits or unavailable services clearly. Repository files are read from `raw.githubusercontent.com`; the Go `cmd/` listing uses one GitHub API call, and `GITHUB_TOKEN` or `GH_TOKEN` may be used to raise its rate limit. No latency guarantee is made for third-party services.
 
 ### Trust boundary
 
@@ -27,11 +27,11 @@ All repository, package and registry metadata, CLI arguments, and existing confi
 
 ### Compatibility & rollout
 
-Use a pinned compatible add-mcp dependency, with adapters for `codex`, `claude-code`, `opencode`, `cursor`, and `gemini-cli`. Project scope is default; `--global` selects user scope. Preserve unrelated client data; do not migrate existing configurations. No automatic runtime installation or publication. No direct ZCode adapter in this version.
+Use a pinned compatible add-mcp dependency, with adapters for `codex`, `claude-code`, `opencode`, `cursor`, and `gemini-cli`; accept `claude` and `gemini` as aliases for the latter two. Project scope is default; `--global` selects user scope. Preserve unrelated client data; do not migrate existing configurations. No automatic runtime installation or publication. No direct ZCode adapter in this version.
 
 ## Triggers & routing
 
-`mcps add <source>` accepts GitHub `owner/repo`, a GitHub repository URL, or an explicit remote HTTP(S) endpoint. An explicit command can be supplied with `--command` and repeated `--arg`. `-a` / `--agent` is repeatable, `-g` / `--global` chooses user scope, `-n` / `--name` overrides the server name, and `--env KEY=VALUE` is repeatable. `-y` / `--yes` skips review only when all choices and required inputs are unambiguous; `--overwrite` permits replacement of conflicting entries. An explicit command overrides resolved launch details. Empty values remain valid only where metadata permits them. `--help` documents options and exit codes.
+`mcps add <source>` accepts GitHub `owner/repo`, a GitHub repository URL, or an explicit remote HTTP(S) endpoint. An explicit command can be supplied with `--command` and repeated `--arg`. `-a` / `--agent` is repeatable, `-g` / `--global` chooses user scope, `-n` / `--name` overrides the server name, and `--env KEY=VALUE` is repeatable. `-y` / `--yes` skips review only when all choices and required inputs are unambiguous, or when a package candidate is corroborated; `--overwrite` permits replacement of conflicting entries. An explicit command overrides resolved launch details. Empty values remain valid only where metadata permits them. `--help` documents options and exit codes. Agent aliases `claude` and `gemini` normalize to `claude-code` and `gemini-cli`; other names must be supported exactly.
 
 When no agent is supplied, interactive mode presents detected supported agents for selection; if none are detected, it presents all supported agents. With `--yes`, no explicit agent and no detected agents is an error; otherwise target detected agents. Explicit agents are honored even if not detected. Invalid agent names fail before writes.
 
@@ -39,13 +39,13 @@ On success exit 0; on invalid input, cancellation, discovery or write failure ex
 
 ## Interfaces & contracts
 
-Resolve repository metadata in order: root `server.json`; exact repository matches in configured MCP registry; package metadata from the root and conventional `cmd/` candidates for Go; explicit user input. An invalid or unsupported explicit `server.json` produces a clear error, not a silent fallback. Multiple viable entries at a tier require a selection or explicit command. Registry search is not an exhaustive repository lookup; absence is not proof of no listing. Only exact normalized repository URLs match; follow pagination within the resource budget and report truncated search.
+Resolve repository metadata in order: root `server.json`; exact repository matches in configured MCP registry; package metadata from the root and conventional `cmd/` candidates for Go; explicit user input. An invalid or unsupported explicit `server.json` produces a clear error, not a silent fallback. Multiple viable entries at a tier require a selection or explicit command. Registry search is not an exhaustive repository lookup; absence is not proof of no listing. Only exact normalized repository URLs match; follow pagination within the resource budget and report truncated search. Read repository files from `raw.githubusercontent.com`; use the GitHub API only to list Go `cmd/` directories, sending `GITHUB_TOKEN` or `GH_TOKEN` when available and reporting rate limits clearly.
 
-Translate supported standard metadata into structured stdio command, argument and environment arrays, or an HTTP(S) endpoint with headers. Support npm via `npx`, PyPI via `uvx`, and Go modules via `go run`. If a package identifier and its executable differ, use the runtime's explicit package-selection syntax; do not assume they match. Do not invent required options, runtime flags, credentials or remote URLs. A package's declared executable alone does not establish it is the intended MCP server: present it as a candidate for interactive confirmation, or require an explicit command in non-interactive mode unless corroborated by explicit MCP metadata. Verify published npm/PyPI metadata and repository association when relying on package metadata; missing or conflicting evidence cannot yield an automatic choice.
+Translate supported standard metadata into structured stdio command, argument and environment arrays, or an HTTP(S) endpoint with headers. Support npm via `npx`, PyPI via `uvx`, and Go modules via `go run`. If a package identifier and its executable differ, use the runtime's explicit package-selection syntax; do not assume they match. When metadata or a published package yields exactly one executable, select it automatically; otherwise require a selection or an explicit command. Do not invent required options, runtime flags, credentials or remote URLs. A package's declared executable alone does not establish it is the intended MCP server: present it as a candidate for interactive confirmation, or require an explicit command in non-interactive mode. A package candidate is corroborated only when exactly one executable is published, the published repository URL matches the source, and the version is pinned; `--yes` may accept only a corroborated candidate. Verify published npm/PyPI metadata and repository association when relying on package metadata; missing or conflicting evidence cannot yield an automatic choice.
 
 Go metadata: root `mcps.json` is an optional versioned extension used only for Go discovery, not an official MCP Registry format. Version 1 has exactly the shape `{"version":1,"go":{"package":"github.com/owner/repo/cmd/server","version":"v1.2.3","requires":["go","gopls"]}}`. `package` must be within the declared module path; `version` is a concrete Go module version or `latest`; `requires` is an array of executable names. An unrecognized version, invalid path, missing module, or invalid requirement is an error. Standard server metadata takes precedence. In the absence of `mcps.json`, `go.mod` plus discovered command directories produces candidates requiring confirmation or explicit override; Go module name alone is insufficient.
 
-Prefer a concrete published version when supplied by metadata; otherwise display the unpinned choice and require interactive confirmation. `--yes` cannot accept an unpinned inferred candidate; an explicit command or explicit `latest` in Go metadata is an intentional choice. Check required executables are available and report missing prerequisites without installing them. Missing launch runtime blocks writes; missing separately declared prerequisites are clearly reported before confirmation.
+Prefer a concrete published version when supplied by metadata; otherwise display the unpinned choice and require interactive confirmation. `--yes` cannot accept an unpinned or uncorroborated inferred candidate; an explicit command, explicit `latest` in Go metadata, or a corroborated pinned package candidate is an intentional choice. Check required executables are available and report missing prerequisites without installing them. Missing launch runtime blocks writes; missing separately declared prerequisites are clearly reported before confirmation.
 
 Before writing, display source and evidence, server name, command/arguments or endpoint, environment variable names, target agents and scope; never display environment values or authorization headers. An identical existing entry is a no-op. Different existing entries require per-entry approval or `--overwrite`, including with `--yes`. Use add-mcp's structured API rather than constructing shell commands. Unsupported required client fields fail that target visibly. Preserve unrelated configuration and report inability to safely read or update it; never replace a malformed config with an empty one.
 
@@ -73,7 +73,11 @@ Client configuration files are the only persistent output. Project and global de
 
 ### Scenario: No authoritative metadata
 
-**Given** only a package executable or Go command directory is discovered **When** the user runs with `--yes` and no explicit command **Then** the CLI refuses to infer it is the intended server and writes nothing.
+**Given** only an uncorroborated package executable or Go command directory is discovered **When** the user runs with `--yes` and no explicit command **Then** the CLI refuses to infer it is the intended server and writes nothing.
+
+### Scenario: Corroborated package metadata
+
+**Given** a package publishes exactly one executable, its repository URL matches the source, and its version is pinned **When** the user runs with `--yes` **Then** the CLI selects that executable, reports the corroborated metadata, and writes the configuration without prompting.
 
 ### Scenario: Registry search limitations
 

@@ -24,6 +24,28 @@ test('given inferred candidates, when installing non-interactively, then install
 	assert.equal(ports.writes.length, 0);
 });
 
+test('given a corroborated package candidate, when installing non-interactively, then it is written', async () => {
+	const ports = fixture();
+	ports.discovery.readServerManifest = async () => ({ ...candidate, authoritative: false, corroborated: true, pinned: true, source: 'npm package metadata' });
+	const result = await install(request, ports);
+	assert.equal(result.success, true);
+	assert.equal(ports.writes.length, 2);
+});
+
+test('given an uncorroborated package candidate, when installing non-interactively, then installation is refused', async () => {
+	const ports = fixture();
+	ports.discovery.readServerManifest = async () => ({ ...candidate, authoritative: false, corroborated: false, pinned: true, source: 'npm package metadata' });
+	await assert.rejects(install(request, ports), /confirm|candidate/i);
+	assert.equal(ports.writes.length, 0);
+});
+
+test('given agent aliases, when installing, then canonical agents are written', async () => {
+	const ports = fixture();
+	const result = await install({ ...request, agents: ['claude', 'gemini'] }, ports);
+	assert.equal(result.success, true);
+	assert.deepEqual(ports.writes.map(x => x[0]), ['claude-code', 'gemini-cli']);
+});
+
 test('given a partial write failure, when retrying, then successes are retained without duplication', async () => {
 	const ports = fixture();
 	ports.config.write = async (agent) => { if (agent === 'cursor') throw new Error('failed'); ports.writes.push(agent); };

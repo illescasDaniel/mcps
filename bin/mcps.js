@@ -6,18 +6,20 @@ import { parseArgs } from 'node:util';
 import { install } from '../src/install.js';
 import { createDiscovery } from '../src/discovery.js';
 import { config, runtime } from '../src/adapters.js';
+import { normalizeAgent, supportedAgents } from '../src/agents.js';
 
 /** @param {string} value @returns {value is import('../src/domain/types.js').Agent} */
-const isAgent = value => ['codex', 'claude-code', 'opencode', 'cursor', 'gemini-cli'].includes(value);
+const isAgent = value => supportedAgents.includes(/** @type {import('../src/domain/types.js').Agent} */ (value));
 
 const help = `Usage: mcps add <owner/repo|URL> [options]
-  -a, --agent <agent>   Target agent (repeatable)
+  -a, --agent <agent>   Target agent: codex, claude-code (claude), opencode,
+                        cursor, gemini-cli (gemini); repeatable
   -g, --global          Use global configuration
   -n, --name <name>     Override server name
       --command <path>  Explicit server executable
       --arg <value>     Command argument (repeatable)
       --env <KEY=VALUE> Environment variable (repeatable)
-  -y, --yes             Skip review when unambiguous
+  -y, --yes             Skip review when unambiguous or corroborated
       --overwrite       Replace conflicting entries
   -h, --help            Show this help
 Exit status: 0 success; nonzero on failure or cancellation.`;
@@ -37,12 +39,12 @@ async function main() {
 		isInteractive: () => interactive,
 		report: message => console.log(message),
 		chooseCandidate: async candidates => { candidates.forEach((x, i) => console.log(`${i + 1}. ${x.name} (${x.source})`)); const n = Number(await ask('Select candidate number: ')); return candidates[n - 1] || null; },
-		chooseAgents: async (all, detected) => { console.log(`Agents: ${all.join(', ')}; detected: ${detected.join(', ') || 'none'}`); const answer = await ask('Choose agents (comma separated): '); const chosen = answer.split(',').map(x => x.trim()).filter(Boolean); if (!chosen.every(isAgent) || chosen.some(x => !all.includes(x))) throw new Error('Invalid agent'); return chosen; },
+		chooseAgents: async (all, detected) => { console.log(`Agents: ${all.join(', ')}; detected: ${detected.join(', ') || 'none'}`); const answer = await ask('Choose agents (comma separated): '); const chosen = answer.split(',').map(x => normalizeAgent(x.trim())).filter(Boolean); if (!chosen.every(isAgent)) throw new Error('Invalid agent'); if (chosen.some(x => !all.includes(x))) throw new Error('Invalid agent'); return chosen; },
 		confirmPreview: async (candidate, agents, scope) => { const server = candidate.server.type === 'stdio' ? { type: 'stdio', command: candidate.server.command, args: candidate.server.args.map((arg, i) => candidate.sensitiveArgs?.includes(i) ? '[redacted]' : arg), environment: Object.keys(candidate.server.env) } : { type: candidate.server.type, url: new URL(candidate.server.url).origin + new URL(candidate.server.url).pathname, headers: Object.keys(candidate.server.headers) }; console.log(JSON.stringify({ name: candidate.name, source: candidate.source, evidence: candidate.evidence, server, agents, scope }, null, 2)); return /^y(es)?$/i.test(await ask('Write configuration? [y/N] ')); },
 		confirmOverwrite: async (agent, name) => /^y(es)?$/i.test(await ask(`Replace ${name} in ${agent}? [y/N] `))
 		,inputSecret: async label => { if (!rl) throw new Error('Interactive input unavailable'); stdout.write(`${label}: `); muted = true; try { return await rl.question(''); } finally { muted = false; stdout.write('\n'); } },
 		inputValue: async label => ask(`${label}: `)
 	};
-	try { const selected = values.agent || []; if (!selected.every(isAgent)) throw new Error('Invalid agent'); const result = await install({ source: positionals[1], agents: selected, scope: values.global ? 'global' : 'project', name: values.name, command: values.command, args: values.arg || [], env, yes: !!values.yes, overwrite: !!values.overwrite }, { discovery: createDiscovery(interaction.report), interaction, runtime, config }); for (const target of result.targets) console.log(`${target.agent}: ${target.status}${target.message ? ` (${target.message})` : ''}`); if (!result.success) process.exitCode = 1; } finally { rl?.close(); }
+	try { const selected = (values.agent || []).map(normalizeAgent); if (!selected.every(isAgent)) throw new Error('Invalid agent'); const result = await install({ source: positionals[1], agents: selected, scope: values.global ? 'global' : 'project', name: values.name, command: values.command, args: values.arg || [], env, yes: !!values.yes, overwrite: !!values.overwrite }, { discovery: createDiscovery(interaction.report), interaction, runtime, config }); for (const target of result.targets) console.log(`${target.agent}: ${target.status}${target.message ? ` (${target.message})` : ''}`); if (!result.success) process.exitCode = 1; } finally { rl?.close(); }
 }
 main().catch(error => { console.error(`mcps: ${error.message}`); process.exitCode = 1; });

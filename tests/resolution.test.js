@@ -24,12 +24,28 @@ test('given npm metadata with a different executable, when installed, then it us
 	await assert.rejects(install({ ...req, yes: true }, ports), /input/i);
 });
 
-test('given Python package metadata, when executable differs, then explicit executable is used', async () => {
+test('given Python package metadata, when multiple executables exist, then the executable is selected explicitly', async () => {
 	const [candidate] = serverCandidates({ ...base, packages: [{ registryType: 'pypi', identifier: 'distribution', version: '1.0.0', transport: { type: 'stdio' } }] }, 'server.json');
-	candidate.executables = ['other-bin'];
-	const ports = portsFor(candidate, { 'Executable (other-bin)': 'other-bin' });
+	candidate.executables = ['other-bin', 'third-bin'];
+	const ports = portsFor(candidate, { 'Executable (other-bin, third-bin)': 'other-bin' });
 	await install(req, ports);
 	assert.deepEqual(ports.writes[0][3].args, ['--from', 'distribution==1.0.0', 'other-bin']);
+});
+
+test('given a single Python executable, when installing with --yes, then it is selected automatically', async () => {
+	const [candidate] = serverCandidates({ ...base, packages: [{ registryType: 'pypi', identifier: 'distribution', version: '1.0.0', transport: { type: 'stdio' } }] }, 'server.json');
+	candidate.executables = ['only-bin'];
+	const ports = portsFor(candidate);
+	assert.equal((await install({ ...req, yes: true }, ports)).success, true);
+	assert.deepEqual(ports.writes[0][3].args, ['--from', 'distribution==1.0.0', 'only-bin']);
+});
+
+test('given multiple Python executables, when installing with --yes, then installation is refused', async () => {
+	const [candidate] = serverCandidates({ ...base, packages: [{ registryType: 'pypi', identifier: 'distribution', version: '1.0.0', transport: { type: 'stdio' } }] }, 'server.json');
+	candidate.executables = ['one-bin', 'two-bin'];
+	const ports = portsFor(candidate);
+	await assert.rejects(install({ ...req, yes: true }, ports), /executable/i);
+	assert.equal(ports.writes.length, 0);
 });
 
 test('given Go manifest, when installed, then its version and prerequisites reach the write', async () => {
@@ -58,7 +74,12 @@ test('given repository metadata, when resolved and installed, then add-mcp write
 	const original = globalThis.fetch; const cwd = process.cwd(); const dir = await mkdtemp(join(tmpdir(), 'mcps-resolution-')); process.chdir(dir);
 	const manifest = { ...base, packages: [{ registryType: 'npm', identifier: 'distribution', version: '1.0.0', transport: { type: 'stdio' } }] };
 	try {
-		globalThis.fetch = async url => String(url).includes('api.github.com') ? Response.json({ encoding: 'base64', content: Buffer.from(JSON.stringify(manifest)).toString('base64'), size: 300 }) : Response.json({ bin: { 'different-bin': './index.js' } });
+		globalThis.fetch = async url => {
+			const address = String(url);
+			if (address.includes('raw.githubusercontent.com') && address.endsWith('/server.json')) return new Response(JSON.stringify(manifest));
+			if (address.includes('registry.npmjs.org')) return Response.json({ bin: { 'different-bin': './index.js' } });
+			return new Response(null, { status: 404 });
+		};
 		const ports = portsFor(null); ports.discovery = createDiscovery(); ports.config = config;
 		assert.equal((await install({ ...req, agents: ['claude-code'], yes: true }, ports)).success, true);
 		const written = JSON.parse(await readFile('.mcp.json', 'utf8'));
@@ -91,8 +112,11 @@ test('given Go repository manifest, when resolved and installed, then add-mcp re
 	try {
 		globalThis.fetch = async url => {
 			const address = String(url); if (address.includes('registry.modelcontextprotocol.io')) return Response.json({ servers: [], metadata: {} });
-			const path = address.split('/').at(-1); if (!(path in files)) return new Response(null, { status: 404 });
-			return Response.json({ encoding: 'base64', content: Buffer.from(files[path]).toString('base64'), size: files[path].length });
+			if (address.includes('raw.githubusercontent.com')) {
+				const path = address.split('/').at(-1);
+				if (path in files) return new Response(files[path]);
+			}
+			return new Response(null, { status: 404 });
 		};
 		const ports = portsFor(null); ports.discovery = createDiscovery(); ports.config = config;
 		assert.equal((await install({ ...req, agents: ['claude-code'], yes: true }, ports)).success, true);

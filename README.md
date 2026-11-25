@@ -12,7 +12,9 @@ node bin/mcps.js add owner/repo -a codex -a claude-code
 node bin/mcps.js add owner/repo --name my-server --command uvx --arg my-server -a cursor
 ```
 
-Use `--global` for user configuration, `--env KEY=VALUE` for server environment values, and `--yes` to skip review for an unambiguous configuration. Existing conflicting entries require confirmation or `--overwrite`. Configuration alone does not verify that the server starts.
+Use `--global` for user configuration, `--env KEY=VALUE` for server environment values, and `--yes` to skip review for an unambiguous configuration or a corroborated package (a single published executable whose repository URL and pinned version match). Ambiguous or uncorroborated candidates still require an explicit `--command`. Existing conflicting entries require confirmation or `--overwrite`. Configuration alone does not verify that the server starts.
+
+Agent names accept `claude` for `claude-code` and `gemini` for `gemini-cli`. Set `GITHUB_TOKEN` or `GH_TOKEN` to raise the GitHub API rate limit used when listing Go `cmd/` directories.
 
 ## Go metadata
 
