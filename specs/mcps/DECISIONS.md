@@ -17,3 +17,5 @@ Additional decisions confirmed during compatibility testing:
 8. **Metadata compatibility:** Normalize older supported `server.json` schemas, skip unsupported package types when a supported entry remains, and skip optional inputs/headers in non-interactive mode while still failing on required ones.
 9. **Repository forms:** Accept normalized GitHub URL variants (including `git+`, SSH and redirects) and tree URLs with ref/subpath; inspect workspace children for bare monorepo URLs, but never auto-select an ambiguous child.
 10. **Executable selection:** Select a published executable automatically when only one exists or exactly one matches the package identifier; otherwise prompt or require `--command`.
+11. **Global config inspection:** Inspect user-level config at the resolved path rather than relying on add-mcp's install detection, so explicitly targeted agents still get identical/conflict checks; shorthand tree URLs and a three-character minimum for registry queries avoid needless failures.
+12. **Clear metadata errors:** Report unsupported-only package types (for example OCI) and placeholder versions by name instead of a generic parse failure.

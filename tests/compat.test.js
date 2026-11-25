@@ -41,11 +41,33 @@ test('given GitHub URL variants, when normalized, then they identify the same re
 });
 
 test('given a GitHub tree URL, when resolved, then ref and subpath are captured', () => {
-	const repo = repository('https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem');
-	assert.equal(repo.owner, 'modelcontextprotocol');
-	assert.equal(repo.name, 'servers');
-	assert.equal(repo.ref, 'main');
-	assert.equal(repo.subpath, 'src/filesystem');
+	for (const source of ['https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem', 'modelcontextprotocol/servers/tree/main/src/filesystem']) {
+		const repo = repository(source);
+		assert.equal(repo.owner, 'modelcontextprotocol');
+		assert.equal(repo.name, 'servers');
+		assert.equal(repo.ref, 'main');
+		assert.equal(repo.subpath, 'src/filesystem');
+	}
+	assert.throws(() => repository('owner/repo/tree/main/../secret'), /Invalid repository URL/);
+});
+
+test('given metadata with only unsupported package types, when parsed, then the error names them', () => {
+	assert.throws(() => serverCandidates({ ...base, packages: [{ registryType: 'oci', identifier: 'docker.io/owner/server:1.0.0', transport: { type: 'stdio' } }] }, 'server.json'), /unsupported package types: oci/);
+});
+
+test('given a license field or a placeholder version, when parsed, then metadata is accepted or rejected clearly', () => {
+	const [candidate] = serverCandidates({ ...base, license: 'MIT', packages: [{ registryType: 'npm', identifier: 'pkg', version: '1.0.0', transport: { type: 'stdio' } }] }, 'server.json');
+	assert.equal(candidate.package.version, '1.0.0');
+	assert.throws(() => serverCandidates({ ...base, packages: [{ registryType: 'pypi', identifier: 'pkg', version: '$VERSION', transport: { type: 'stdio' } }] }, 'server.json'), /Unsupported package version: \$VERSION/);
+});
+
+test('given a short repository name, when searching the registry, then the owner is included in the query', async () => {
+	const original = globalThis.fetch; const urls = [];
+	try {
+		globalThis.fetch = async url => { urls.push(String(url)); return Response.json({ servers: [], metadata: {} }); };
+		await createDiscovery().findRegistryCandidates(repository('stripe/ai'));
+		assert.ok(urls.some(url => url.includes('search=stripe%2Fai')), urls.join(' '));
+	} finally { globalThis.fetch = original; }
 });
 
 test('given optional inputs, when non-interactive, then they are skipped', async () => {

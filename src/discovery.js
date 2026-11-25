@@ -124,7 +124,13 @@ function githubHeaders() {
 export function repository(source) {
 	let ref; let subpath; let owner; let name;
 	const shortMatch = /^([\w.-]+)\/([\w.-]+)$/.exec(source);
+	const shortTreeMatch = /^([\w.-]+)\/([\w.-]+)\/tree\/([^/]+)(?:\/(.+))?$/.exec(source);
 	if (shortMatch) { owner = shortMatch[1]; name = shortMatch[2]; }
+	else if (shortTreeMatch) {
+		owner = shortTreeMatch[1]; name = shortTreeMatch[2];
+		ref = decodeURIComponent(shortTreeMatch[3]);
+		subpath = shortTreeMatch[4] ? shortTreeMatch[4].split('/').map(decodeURIComponent).join('/') : undefined;
+	}
 	else {
 		let url; try { url = new URL(source); } catch { throw new Error('Invalid source'); }
 		if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('Invalid URL');
@@ -139,10 +145,10 @@ export function repository(source) {
 			owner = treeMatch[1]; name = treeMatch[2];
 			ref = decodeURIComponent(treeMatch[3]);
 			subpath = treeMatch[4] ? treeMatch[4].split('/').map(decodeURIComponent).join('/') : undefined;
-			if (['.', '..'].includes(ref) || (subpath && subpath.split('/').some(x => !x || x === '.' || x === '..'))) throw new Error('Invalid repository URL');
 		}
 	}
 	if (['.', '..'].includes(owner) || ['.', '..'].includes(name)) throw new Error('Invalid repository');
+	if (ref && (['.', '..'].includes(ref) || (subpath && subpath.split('/').some(x => !x || x === '.' || x === '..')))) throw new Error('Invalid repository URL');
 	return { owner, name, url: `https://github.com/${owner}/${name}`, ...(ref ? { ref } : {}), ...(subpath ? { subpath } : {}) };
 }
 
@@ -158,15 +164,16 @@ export function goCandidate(manifest, moduleName, repo) {
 export function serverCandidates(raw, source) {
 	const doc = normalizeServerDoc(raw);
 	if (!doc || typeof doc !== 'object' || !validateServer(doc)) throw new Error('Invalid or unsupported server.json schema');
-	if (Object.keys(doc).some(key => !['$schema', '_meta', 'description', 'icons', 'name', 'packages', 'remotes', 'repository', 'title', 'version', 'websiteUrl'].includes(key))) throw new Error('Unsupported server metadata field');
+	if (Object.keys(doc).some(key => !['$schema', '_meta', 'description', 'icons', 'license', 'name', 'packages', 'remotes', 'repository', 'title', 'version', 'websiteUrl'].includes(key))) throw new Error('Unsupported server metadata field');
 	/** @type {import('./domain/types.js').Candidate[]} */
-	const result = [];
+	const result = []; const skipped = new Set();
 	if ((doc.packages !== undefined && !Array.isArray(doc.packages)) || (doc.remotes !== undefined && !Array.isArray(doc.remotes))) throw new Error('Invalid server metadata');
 	for (const pkg of doc.packages || []) {
-		if (ignoredRegistryTypes.has(pkg?.registryType)) continue;
+		if (ignoredRegistryTypes.has(pkg?.registryType)) { skipped.add(pkg.registryType); continue; }
 		if (!['npm', 'pypi'].includes(pkg.registryType) || pkg.transport?.type !== 'stdio' || typeof pkg.identifier !== 'string' || !pkg.identifier) throw new Error('Unsupported or incomplete package metadata');
 		if (Object.keys(pkg.transport).some(key => key !== 'type')) throw new Error('Unsupported transport metadata');
 		if (Object.keys(pkg).some(key => !['registryType', 'identifier', 'version', 'transport', 'runtimeHint', 'runtimeArguments', 'packageArguments', 'environmentVariables', 'registryBaseUrl', 'fileSha256'].includes(key))) throw new Error('Unsupported package metadata field');
+		if (typeof pkg.version === 'string' && !/^[A-Za-z0-9][A-Za-z0-9.+_-]*$/.test(pkg.version)) throw new Error(`Unsupported package version: ${pkg.version}`);
 		if (!(pkg.registryType === 'npm' ? /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(pkg.identifier) : /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(pkg.identifier)) || (pkg.version !== undefined && !/^[A-Za-z0-9][A-Za-z0-9.+_-]*$/.test(pkg.version)) || (pkg.runtimeHint && pkg.runtimeHint !== (pkg.registryType === 'npm' ? 'npx' : 'uvx')) || (pkg.registryBaseUrl && pkg.registryBaseUrl.replace(/\/$/, '') !== (pkg.registryType === 'npm' ? 'https://registry.npmjs.org' : 'https://pypi.org')) || pkg.fileSha256) throw new Error('Unsupported or invalid package metadata');
 		const inputs = [];
 		const args = (values = []) => values.map(x => {
@@ -191,7 +198,7 @@ export function serverCandidates(raw, source) {
 		for (const header of remote.headers || []) { checkInput(header); if (!/^[!#$%&'*+.^_`|~\w-]+$/.test(header.name || '')) throw new Error('Invalid header metadata'); if (typeof header.value === 'string' && !/[{}]/.test(header.value)) headers[header.name] = header.value; else { pendingHeaders.push(header); if (header.isRequired) requiredHeaders.push(header.name); } }
 		result.push({ name: doc.name.split('/').at(-1), source, evidence: [], requires: [], requiredHeaders, pendingHeaders, authoritative: true, pinned: true, server: { type: remote.type === 'sse' ? 'sse' : 'http', url: remote.url, headers } });
 	}
-	if (!result.length) throw new Error('No supported server in metadata');
+	if (!result.length) throw new Error(`No supported server in metadata${skipped.size ? ` (unsupported package types: ${[...skipped].join(', ')})` : ''}`);
 	return result;
 }
 
@@ -276,7 +283,8 @@ export function createDiscovery(report = () => {}) {
 			const expected = normalizeRepoUrl(repo.url);
 			try {
 				do {
-					const query = new URLSearchParams({ search: repo.name, version: 'latest', limit: '100' }); if (cursor) query.set('cursor', cursor);
+					const term = repo.name.length >= 3 ? repo.name : `${repo.owner}/${repo.name}`;
+					const query = new URLSearchParams({ search: term, version: 'latest', limit: '100' }); if (cursor) query.set('cursor', cursor);
 					const data = await fetchJson(`https://registry.modelcontextprotocol.io/v0.1/servers?${query}`);
 					for (const item of data.servers || []) {
 						if (++count > 100) throw new Error('Registry search limit reached');

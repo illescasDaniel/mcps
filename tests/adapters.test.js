@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { config } from '../src/adapters.js';
+const run = promisify(execFile);
 
 test('given existing agent settings, when installing twice, then unrelated settings remain and the second entry is identical', async () => {
 	const cwd = process.cwd(); const dir = await mkdtemp(join(tmpdir(), 'mcps-test-')); process.chdir(dir);
@@ -50,4 +54,22 @@ test('given supported project agents, when writing stdio configuration, then eve
 			assert.equal((await config.inspect(agent, 'project', 'test', server)).kind, 'identical', agent);
 		}
 	} finally { process.chdir(cwd); }
+});
+
+test('given a global config without an agent detection marker, when inspected, then its entry is still detected', async () => {
+	const home = await mkdtemp(join(tmpdir(), 'mcps-home-'));
+	const project = await mkdtemp(join(tmpdir(), 'mcps-project-'));
+	await writeFile(join(home, '.claude.json'), JSON.stringify({ mcpServers: { test: { command: 'node', args: ['server.js'] } } }));
+	const script = `
+		process.env.HOME = ${JSON.stringify(home)};
+		const { config } = await import(${JSON.stringify(fileURLToPath(new URL('../src/adapters.js', import.meta.url)))});
+		const server = { type: 'stdio', command: 'node', args: ['server.js'], env: {} };
+		const changed = { ...server, args: ['other.js'] };
+		console.log(JSON.stringify([
+			(await config.inspect('claude-code', 'global', 'test', server)).kind,
+			(await config.inspect('claude-code', 'global', 'test', changed)).kind,
+			(await config.inspect('claude-code', 'global', 'missing', server)).kind
+		]));`;
+	const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], { cwd: project });
+	assert.deepEqual(JSON.parse(stdout.trim()), ['identical', 'conflict', 'absent']);
 });

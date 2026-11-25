@@ -30,28 +30,37 @@ export const runtime = {
 export const config = {
 	async inspect(agent, scope, name, server) {
 		const [entry] = await listInstalledServers({ agents: [agent], global: scope === 'global' });
-		if (!entry || entry.error) throw new Error('Cannot read agent configuration');
+		if (!entry || entry.error || !entry.configPath) throw new Error('Cannot read agent configuration');
+		const local = scope === 'project';
+		let raw;
+		try { raw = await readFile(entry.configPath, 'utf8'); }
+		catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return { kind: 'absent' }; throw new Error('Cannot safely parse agent configuration'); }
+		let parsed;
 		try {
-			const raw = await readFile(entry.configPath, 'utf8');
-			let parsed;
 			if (agents[agent].format === 'toml') parsed = TOML.parse(raw);
 			else {
 				/** @type {import('jsonc-parser').ParseError[]} */
 				const errors = [];
 				parsed = parseJsonc(raw, errors, { allowTrailingComma: true }); if (errors.length || !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid JSON configuration');
 			}
-			const key = scope === 'project' ? agents[agent].localConfigKey || agents[agent].configKey : agents[agent].configKey;
-			let cursor = parsed;
-			for (const segment of key.split('.')) {
-				if (!(segment in cursor)) break;
-				cursor = cursor[segment];
-				if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) throw new Error('Invalid server container');
-			}
-		} catch (error) { if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw new Error('Cannot safely parse agent configuration'); }
-		const existing = entry.servers.find(x => x.serverName === name);
+		} catch { throw new Error('Cannot safely parse agent configuration'); }
+		let key = local ? agents[agent].localConfigKey || agents[agent].configKey : agents[agent].configKey;
+		if (agent === 'opencode') {
+			let native = parsed;
+			for (const segment of key.split('.')) { if (!native || typeof native !== 'object' || !(segment in native)) { native = null; break; } native = native[segment]; }
+			if (native && typeof native === 'object' && !Array.isArray(native) && typeof native.servers === 'object' && native.servers !== null && !Array.isArray(native.servers) && Object.hasOwn(native.servers, name)) key = `${key}.servers`;
+		}
+		let cursor = parsed;
+		for (const segment of key.split('.')) {
+			if (!(segment in cursor)) return { kind: 'absent' };
+			cursor = cursor[segment];
+			if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) throw new Error('Invalid server container');
+		}
+		const existing = Object.hasOwn(cursor, name) ? cursor[name] : null;
 		if (!existing) return { kind: 'absent' };
-		const expected = agents[agent].transformConfig(name, canonical(server), { local: scope === 'project', configKey: existing.configKey });
-		return isDeepStrictEqual(existing.config, expected) ? { kind: 'identical' } : { kind: 'conflict', server };
+		if (typeof existing !== 'object' || Array.isArray(existing)) throw new Error('Invalid server container');
+		const expected = agents[agent].transformConfig(name, canonical(server), { local, configKey: key });
+		return isDeepStrictEqual(existing, expected) ? { kind: 'identical' } : { kind: 'conflict', server };
 	},
 	async write(agent, scope, name, server) {
 		if (!agents[agent].supportedTransports.includes(server.type)) throw new Error('Unsupported transport');
