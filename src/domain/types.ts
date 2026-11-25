@@ -41,6 +41,7 @@ export interface Candidate {
 	requiredHeaders?: string[];
 	pendingEnv?: NamedInputDescriptor[];
 	pendingHeaders?: NamedInputDescriptor[];
+	pendingUrlVariables?: NamedInputDescriptor[];
 	sensitiveArgs?: number[];
 	executables?: string[];
 	package?: PackageCandidate;

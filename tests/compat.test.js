@@ -70,6 +70,27 @@ test('given a short repository name, when searching the registry, then the owner
 	} finally { globalThis.fetch = original; }
 });
 
+test('given top-level environment variables, when parsed, then packages inherit them and can override them', () => {
+	const [candidate] = serverCandidates({ ...base, environmentVariables: [{ name: 'SHARED', value: 'x' }, { name: 'OVERRIDE', value: 'a' }], packages: [{ registryType: 'npm', identifier: 'pkg', version: '1.0.0', transport: { type: 'stdio' }, environmentVariables: [{ name: 'OVERRIDE', value: 'b' }] }] }, 'server.json');
+	assert.equal(candidate.server.env.SHARED, 'x');
+	assert.equal(candidate.server.env.OVERRIDE, 'b');
+});
+
+test('given remote URL variables, when installed, then they are resolved or fail clearly', async () => {
+	const doc = { ...base, remotes: [{ type: 'streamable-http', url: 'https://{api_host}/mcp', variables: { api_host: { isRequired: true, choices: ['a.example', 'b.example'] } } }] };
+	const [remote] = serverCandidates(doc, 'server.json');
+	assert.deepEqual(remote.pendingUrlVariables.map(x => x.name), ['api_host']);
+	await assert.rejects(install(request, fixture(remote)), /Missing required input: api_host/);
+	const interactive = fixture(remote, { api_host: 'a.example' });
+	interactive.interaction.isInteractive = () => true;
+	await install({ ...request, yes: false }, interactive);
+	assert.equal(interactive.writes[0][3].url, 'https://a.example/mcp');
+	const [withDefault] = serverCandidates({ ...base, remotes: [{ type: 'streamable-http', url: 'https://{api_host}/mcp', variables: { api_host: { default: 'b.example' } } }] }, 'server.json');
+	const ports = fixture(withDefault);
+	await install(request, ports);
+	assert.equal(ports.writes[0][3].url, 'https://b.example/mcp');
+});
+
 test('given optional inputs, when non-interactive, then they are skipped', async () => {
 	const [stdio] = serverCandidates({ ...base, packages: [{ registryType: 'npm', identifier: 'pkg', version: '1.0.0', transport: { type: 'stdio' }, environmentVariables: [{ name: 'OPTIONAL', valueHint: 'optional' }] }] }, 'server.json');
 	stdio.executables = ['pkg'];

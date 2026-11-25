@@ -75,6 +75,18 @@ export async function install(request, ports) {
 	if (candidate.corroborated) interaction.report('Using corroborated package metadata; no server.json or mcps.json found.');
 	if (request.name) candidate = { ...candidate, name: request.name };
 	if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(candidate.name)) throw new Error('Invalid server name');
+	if (candidate.server.type !== 'stdio' && candidate.pendingUrlVariables?.length) {
+		let url = candidate.server.url;
+		for (const input of candidate.pendingUrlVariables) {
+			const resolved = await resolveValue(input.name, input, interaction, request.yes);
+			if (!resolved) throw new Error('Unresolved remote URL variable');
+			url = url.replaceAll(`{${input.name}}`, resolved.value);
+		}
+		if (/\{[^{}]+\}/.test(url)) throw new Error('Unresolved remote URL variable');
+		const remote = new URL(url);
+		if (!['http:', 'https:'].includes(remote.protocol) || remote.username || remote.password) throw new Error('Invalid remote URL');
+		candidate = { ...candidate, server: { ...candidate.server, url: remote.href }, pendingUrlVariables: [] };
+	}
 	if (candidate.package) {
 		if (candidate.server.type !== 'stdio') throw new Error('Package requires stdio transport');
 		const pkg = candidate.package; let executable;

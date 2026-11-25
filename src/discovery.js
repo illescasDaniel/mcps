@@ -16,7 +16,7 @@ const supportedSchemas = new Set([
 	'https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json'
 ]);
 const legacySchema20250709 = 'https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json';
-const ignoredRegistryTypes = new Set(['oci', 'nuget', 'mcpb']);
+const ignoredRegistryTypes = new Set(['oci', 'nuget', 'mcpb', 'cargo']);
 const inputFields = ['name', 'type', 'valueHint', 'value', 'variables', 'description', 'isRequired', 'isSecret', 'default', 'choices', 'format', 'placeholder', 'isRepeated'];
 function checkInput(input) {
 	if (Object.keys(input).some(key => !inputFields.includes(key)) || input.isRepeated) throw new Error('Unsupported input metadata');
@@ -49,6 +49,7 @@ function normalizeServerDoc(doc) {
 	const isPre20251211 = !!doc.$schema && doc.$schema !== 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json';
 	const copy = { ...doc };
 	if (isPre20251211 && typeof copy.status === 'string' && ['active', 'deprecated', 'deleted'].includes(copy.status)) delete copy.status;
+	if (isPre20251211 && Array.isArray(copy.environment_variables)) { copy.environmentVariables = copy.environment_variables.map(normalizeInput20250709); delete copy.environment_variables; }
 	if (doc.$schema === legacySchema20250709) {
 		if (Array.isArray(copy.packages)) {
 			copy.packages = copy.packages.map(raw => {
@@ -63,6 +64,7 @@ function normalizeServerDoc(doc) {
 			copy.remotes = copy.remotes.map(raw => {
 				const remote = { ...raw };
 				if (Array.isArray(remote.headers)) remote.headers = remote.headers.map(normalizeInput20250709);
+				if (remote.variables && typeof remote.variables === 'object' && !Array.isArray(remote.variables)) remote.variables = Object.fromEntries(Object.entries(remote.variables).map(([k, v]) => [k, normalizeInput20250709(v)]));
 				return remote;
 			});
 		}
@@ -164,10 +166,12 @@ export function goCandidate(manifest, moduleName, repo) {
 export function serverCandidates(raw, source) {
 	const doc = normalizeServerDoc(raw);
 	if (!doc || typeof doc !== 'object' || !validateServer(doc)) throw new Error('Invalid or unsupported server.json schema');
-	if (Object.keys(doc).some(key => !['$schema', '_meta', 'description', 'icons', 'license', 'name', 'packages', 'remotes', 'repository', 'title', 'version', 'websiteUrl'].includes(key))) throw new Error('Unsupported server metadata field');
+	if (Object.keys(doc).some(key => !['$schema', '_meta', 'description', 'environmentVariables', 'icons', 'license', 'name', 'packages', 'remotes', 'repository', 'title', 'version', 'websiteUrl'].includes(key))) throw new Error('Unsupported server metadata field');
 	/** @type {import('./domain/types.js').Candidate[]} */
 	const result = []; const skipped = new Set();
-	if ((doc.packages !== undefined && !Array.isArray(doc.packages)) || (doc.remotes !== undefined && !Array.isArray(doc.remotes))) throw new Error('Invalid server metadata');
+	if ((doc.packages !== undefined && !Array.isArray(doc.packages)) || (doc.remotes !== undefined && !Array.isArray(doc.remotes)) || (doc.environmentVariables !== undefined && !Array.isArray(doc.environmentVariables))) throw new Error('Invalid server metadata');
+	const sharedEnv = (doc.environmentVariables || []).map(normalizeInput20250709);
+	for (const value of sharedEnv) { checkInput(value); if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value.name || '')) throw new Error('Invalid environment metadata'); }
 	for (const pkg of doc.packages || []) {
 		if (ignoredRegistryTypes.has(pkg?.registryType)) { skipped.add(pkg.registryType); continue; }
 		if (!['npm', 'pypi'].includes(pkg.registryType) || pkg.transport?.type !== 'stdio' || typeof pkg.identifier !== 'string' || !pkg.identifier) throw new Error('Unsupported or incomplete package metadata');
@@ -184,19 +188,26 @@ export function serverCandidates(raw, source) {
 			return token;
 		});
 		const env = Object.create(null); const requiredEnv = []; const pendingEnv = [];
-		for (const value of pkg.environmentVariables || []) { checkInput(value); if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value.name || '')) throw new Error('Invalid environment metadata'); if (typeof value.value === 'string' && !/[{}]/.test(value.value)) env[value.name] = value.value; else { pendingEnv.push(value); if (value.isRequired) requiredEnv.push(value.name); } }
+		const envInputs = Object.create(null);
+		for (const value of [...sharedEnv, ...(pkg.environmentVariables || []).map(normalizeInput20250709)]) { checkInput(value); if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value.name || '')) throw new Error('Invalid environment metadata'); envInputs[value.name] = value; }
+		for (const value of Object.values(envInputs)) if (typeof value.value === 'string' && !/[{}]/.test(value.value)) env[value.name] = value.value; else { pendingEnv.push(value); if (value.isRequired) requiredEnv.push(value.name); }
 		const pinned = typeof pkg.version === 'string' && !!pkg.version && pkg.version !== 'latest';
 		const spec = pkg.identifier + (pinned ? (pkg.registryType === 'npm' ? '@' : '==') + pkg.version : '');
 		const runtimeArgs = args(pkg.runtimeArguments); const packageArgs = args(pkg.packageArguments);
 		result.push({ name: doc.name.split('/').at(-1), source, evidence: [], requires: [], requiredEnv, pendingEnv, authoritative: true, pinned, package: { registryType: pkg.registryType, identifier: pkg.identifier, version: pkg.version, spec, runtimeArgs, packageArgs }, server: { type: 'stdio', command: pkg.registryType === 'npm' ? 'npx' : 'uvx', args: [], env } });
 	}
 	for (const remote of doc.remotes || []) {
-		if (!['streamable-http', 'sse'].includes(remote.type) || typeof remote.url !== 'string' || !/^https?:\/\//.test(remote.url) || /[{}]/.test(remote.url)) throw new Error('Unsupported or incomplete remote metadata');
-		if (Object.keys(remote).some(key => !['type', 'url', 'headers'].includes(key))) throw new Error('Unsupported remote metadata field');
-		const url = new URL(remote.url); if (url.username || url.password) throw new Error('URL credentials are not supported');
+		if (!['streamable-http', 'sse'].includes(remote.type) || typeof remote.url !== 'string' || !/^https?:\/\//.test(remote.url)) throw new Error('Unsupported or incomplete remote metadata');
+		if (Object.keys(remote).some(key => !['type', 'url', 'headers', 'variables'].includes(key))) throw new Error('Unsupported remote metadata field');
+		const variables = Object.create(null);
+		for (const [name, descriptor] of Object.entries(remote.variables || {})) { checkInput(descriptor); if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error('Invalid remote URL variable'); variables[name] = { ...normalizeInput20250709(descriptor), name }; }
+		const placeholders = [...remote.url.matchAll(/\{([^{}]+)\}/g)].map(match => match[1]);
+		if (placeholders.some(name => !Object.hasOwn(variables, name)) || Object.values(variables).some(x => x.isSecret)) throw new Error('Unsupported remote URL variables');
+		const pendingUrlVariables = [...new Set(placeholders)].map(name => variables[name]);
+		const probe = new URL(remote.url.replace(/\{[^{}]+\}/g, 'placeholder.invalid')); if (probe.username || probe.password) throw new Error('URL credentials are not supported');
 		const headers = Object.create(null); const requiredHeaders = []; const pendingHeaders = [];
 		for (const header of remote.headers || []) { checkInput(header); if (!/^[!#$%&'*+.^_`|~\w-]+$/.test(header.name || '')) throw new Error('Invalid header metadata'); if (typeof header.value === 'string' && !/[{}]/.test(header.value)) headers[header.name] = header.value; else { pendingHeaders.push(header); if (header.isRequired) requiredHeaders.push(header.name); } }
-		result.push({ name: doc.name.split('/').at(-1), source, evidence: [], requires: [], requiredHeaders, pendingHeaders, authoritative: true, pinned: true, server: { type: remote.type === 'sse' ? 'sse' : 'http', url: remote.url, headers } });
+		result.push({ name: doc.name.split('/').at(-1), source, evidence: [], requires: [], requiredHeaders, pendingHeaders, pendingUrlVariables, authoritative: true, pinned: true, server: { type: remote.type === 'sse' ? 'sse' : 'http', url: remote.url, headers } });
 	}
 	if (!result.length) throw new Error(`No supported server in metadata${skipped.size ? ` (unsupported package types: ${[...skipped].join(', ')})` : ''}`);
 	return result;
