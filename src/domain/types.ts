@@ -6,6 +6,8 @@ export interface Repository {
 	owner: string;
 	name: string;
 	url: string;
+	ref?: string;
+	subpath?: string;
 }
 
 export interface StdioServer {
@@ -67,8 +69,8 @@ export interface PackageCandidate {
 	identifier: string;
 	version?: string;
 	spec: string;
-	runtimeArgs: (string | { label: string; descriptor: InputDescriptor })[];
-	packageArgs: (string | { label: string; descriptor: InputDescriptor })[];
+	runtimeArgs: (string | { flag?: string; label: string; descriptor: InputDescriptor })[];
+	packageArgs: (string | { flag?: string; label: string; descriptor: InputDescriptor })[];
 }
 
 export interface InstallRequest {
@@ -76,6 +78,7 @@ export interface InstallRequest {
 	agents: Agent[];
 	scope: Scope;
 	name?: string;
+	transport?: 'stdio' | 'http' | 'sse';
 	command?: string;
 	args: string[];
 	env: Record<string, string>;

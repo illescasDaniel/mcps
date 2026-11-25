@@ -9,3 +9,11 @@ These are proposed for review before writing the specification.
 5. **Compatibility:** Target Codex, Claude Code, OpenCode, Cursor and Gemini CLI using a pinned compatible add-mcp dependency. Project scope is default; global is explicit. Start with standard server.json, then verified registry/package candidates, and a documented versioned Go extension if needed. No promise of official Go registry support. Existing configurations remain readable by their clients; no migration or remote publishing is required.
 
 Version selection defaults to a published concrete version when metadata supplies one; otherwise display the proposed unpinned command and require confirmation. Explicit user overrides take precedence. Prerequisite checks report missing runtimes or tools without automatically installing them.
+
+Additional decisions confirmed during compatibility testing:
+
+6. **Package corroboration:** A single published executable with a matching repository URL and pinned version is trusted enough for `--yes`; ambiguous packages and unpinned Go candidates still require confirmation or `--command`.
+7. **Transport selection:** When metadata offers both a stdio package and remote endpoints, `--yes` prefers the stdio package and reports the choice; `--transport` selects a specific transport rather than guessing.
+8. **Metadata compatibility:** Normalize older supported `server.json` schemas, skip unsupported package types when a supported entry remains, and skip optional inputs/headers in non-interactive mode while still failing on required ones.
+9. **Repository forms:** Accept normalized GitHub URL variants (including `git+`, SSH and redirects) and tree URLs with ref/subpath; inspect workspace children for bare monorepo URLs, but never auto-select an ambiguous child.
+10. **Executable selection:** Select a published executable automatically when only one exists or exactly one matches the package identifier; otherwise prompt or require `--command`.

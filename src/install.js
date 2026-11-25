@@ -3,20 +3,24 @@ import { normalizeAgent, supportedAgents } from './agents.js';
 /** @param {import('./domain/types.js').InputDescriptor} input */
 const asSecret = input => ({ ...input, isSecret: true, variables: Object.fromEntries(Object.entries(input.variables || {}).map(([key, value]) => [key, { ...value, isSecret: true }])) });
 
-/** @param {string} label @param {import('./domain/types.js').InputDescriptor} descriptor @param {import('./ports/index.js').UserInteractionPort} interaction @param {boolean} yes @returns {Promise<{value: string, secret: boolean}>} */
-async function resolveValue(label, descriptor, interaction, yes) {
+/** @param {string} label @param {import('./domain/types.js').InputDescriptor} descriptor @param {import('./ports/index.js').UserInteractionPort} interaction @param {boolean} yes @param {boolean} [allowSkip] @returns {Promise<{value: string, secret: boolean} | null>} */
+async function resolveValue(label, descriptor, interaction, yes, allowSkip = false) {
 	let value = descriptor.value ?? descriptor.default;
 	if (value === undefined) {
+		if (allowSkip && !descriptor.isRequired && (yes || !interaction.isInteractive())) return null;
 		if (yes || !interaction.isInteractive()) throw new Error(`Missing required input: ${label}`);
 		const input = descriptor.isSecret ? interaction.inputSecret : interaction.inputValue;
 		if (!input) throw new Error(`Missing required input: ${label}`);
 		value = await input(label);
+		if (allowSkip && !descriptor.isRequired && value === '') return null;
 	}
 	if (typeof value !== 'string' || (!value && descriptor.isRequired) || (descriptor.choices && !descriptor.choices.includes(value)) || (descriptor.format === 'number' && (!value || !Number.isFinite(Number(value)))) || (descriptor.format === 'boolean' && !['true', 'false'].includes(value))) throw new Error(`Invalid input: ${label}`);
 	let secret = !!descriptor.isSecret;
 	for (const [key, variable] of Object.entries(descriptor.variables || {})) {
 		if (!value.includes(`{${key}}`)) continue;
-		const result = await resolveValue(key, variable, interaction, yes); value = value.replaceAll(`{${key}}`, result.value); secret ||= result.secret;
+		const result = await resolveValue(key, variable, interaction, yes, allowSkip && !descriptor.isRequired);
+		if (result === null) return null;
+		value = value.replaceAll(`{${key}}`, result.value); secret ||= result.secret;
 	}
 	if (/\{[^{}]+\}/.test(value)) throw new Error(`Unresolved input variable: ${label}`);
 	return { value, secret };
@@ -49,13 +53,23 @@ export async function install(request, ports) {
 				for (;;) { const arg = await interaction.inputValue('Argument (blank to finish)'); if (!arg) break; args.push(arg); }
 				candidates = [{ name: request.name || source.name, source: 'interactive command', evidence: [source.url], requires: [], authoritative: true, pinned: true, server: { type: 'stdio', command, args, env: {} } }];
 			}
+			if (request.transport) {
+				candidates = candidates.filter(x => x.server.type === request.transport);
+				if (!candidates.length) throw new Error(`No server candidate supports ${request.transport} transport`);
+			}
 			const trusted = candidates[0].authoritative || candidates[0].corroborated;
-			if (candidates.length > 1 || !trusted || !candidates[0].pinned) {
+			const stdioCandidates = candidates.filter(x => x.server.type === 'stdio' && (x.authoritative || x.corroborated) && x.pinned);
+			const remoteCandidates = candidates.filter(x => x.server.type !== 'stdio');
+			if (candidates.length === 1 && trusted && candidates[0].pinned) candidate = candidates[0];
+			else if (request.yes && stdioCandidates.length === 1 && remoteCandidates.length > 0 && stdioCandidates.length + remoteCandidates.length === candidates.length) {
+				interaction.report('Multiple transports available; selecting stdio package (use --transport http for remote).');
+				candidate = stdioCandidates[0];
+			} else {
 				if (request.yes || !interaction.isInteractive()) throw new Error('Candidate requires interactive confirmation or explicit command');
 				const chosen = await interaction.chooseCandidate(candidates);
 				if (!chosen) throw new Error('Cancelled');
 				candidate = chosen;
-			} else candidate = candidates[0];
+			}
 		}
 	}
 	if (candidate.corroborated) interaction.report('Using corroborated package metadata; no server.json or mcps.json found.');
@@ -66,8 +80,13 @@ export async function install(request, ports) {
 		const pkg = candidate.package; let executable;
 		if (candidate.executables?.length === 1) executable = candidate.executables[0];
 		else {
-			if (request.yes || !interaction.isInteractive() || !interaction.inputValue) throw new Error('Executable requires selection or an explicit --command');
-			executable = await interaction.inputValue(`Executable${candidate.executables?.length ? ` (${candidate.executables.join(', ')})` : ''}`);
+			const unscoped = pkg.identifier.split('/').at(-1);
+			const matched = candidate.executables?.filter(bin => bin === pkg.identifier || bin === unscoped) || [];
+			if (matched.length === 1) executable = matched[0];
+			else {
+				if (request.yes || !interaction.isInteractive() || !interaction.inputValue) throw new Error('Executable requires selection or an explicit --command');
+				executable = await interaction.inputValue(`Executable${candidate.executables?.length ? ` (${candidate.executables.join(', ')})` : ''}`);
+			}
 		}
 		if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(executable || '')) throw new Error('Invalid executable');
 		const sensitive = new Set();
@@ -76,7 +95,10 @@ export async function install(request, ports) {
 			const result = [];
 			for (const item of items) {
 				if (typeof item === 'string') { result.push(item); continue; }
-				result.push(await resolveValue(item.label, item.descriptor, interaction, request.yes));
+				const resolved = await resolveValue(item.label, item.descriptor, interaction, request.yes, true);
+				if (resolved === null) continue;
+				if (item.flag) result.push(item.flag);
+				result.push(resolved);
 			}
 			return result;
 		}
@@ -88,7 +110,10 @@ export async function install(request, ports) {
 		candidate = { ...candidate, server: { ...candidate.server, args: [...candidate.server.args, ...(request.command ? [] : request.args)], env: { ...candidate.server.env, ...request.env } } };
 		if (candidate.server.type !== 'stdio') throw new Error('Invalid stdio server');
 		const env = candidate.server.env;
-		for (const input of candidate.pendingEnv || []) if (!Object.hasOwn(env, input.name)) Object.defineProperty(env, input.name, { value: (await resolveValue(input.name, asSecret(input), interaction, request.yes)).value, writable: true, enumerable: true, configurable: true });
+		for (const input of candidate.pendingEnv || []) if (!Object.hasOwn(env, input.name)) {
+			const resolved = await resolveValue(input.name, asSecret(input), interaction, request.yes, true);
+			if (resolved !== null) Object.defineProperty(env, input.name, { value: resolved.value, writable: true, enumerable: true, configurable: true });
+		}
 		for (const key of candidate.requiredEnv || []) if (!Object.hasOwn(env, key)) {
 			if (request.yes || !interaction.isInteractive() || !interaction.inputSecret) throw new Error(`Missing required environment variable: ${key}`);
 			const value = await interaction.inputSecret(`Environment ${key}`); if (!value) throw new Error(`Missing required environment variable: ${key}`); Object.defineProperty(env, key, { value, writable: true, enumerable: true, configurable: true });
@@ -96,7 +121,8 @@ export async function install(request, ports) {
 	}
 	else {
 	for (const input of candidate.pendingHeaders || []) if (!Object.hasOwn(candidate.server.headers, input.name)) {
-		Object.defineProperty(candidate.server.headers, input.name, { value: (await resolveValue(input.name, asSecret(input), interaction, request.yes)).value, writable: true, enumerable: true, configurable: true });
+		const resolved = await resolveValue(input.name, asSecret(input), interaction, request.yes, true);
+		if (resolved !== null) Object.defineProperty(candidate.server.headers, input.name, { value: resolved.value, writable: true, enumerable: true, configurable: true });
 	}
 	for (const key of candidate.requiredHeaders || []) if (!Object.hasOwn(candidate.server.headers, key)) {
 		if (request.yes || !interaction.isInteractive() || !interaction.inputSecret) throw new Error(`Missing required header: ${key}`);

@@ -10,11 +10,13 @@ Requires Node.js 22 or newer and the runtime required by the server (`npx`, `uvx
 npm install
 node bin/mcps.js add owner/repo -a codex -a claude-code
 node bin/mcps.js add owner/repo --name my-server --command uvx --arg my-server -a cursor
+node bin/mcps.js add https://github.com/owner/repo/tree/main/packages/server -a codex -y
+node bin/mcps.js add owner/repo --transport http -a codex -y
 ```
 
-Use `--global` for user configuration, `--env KEY=VALUE` for server environment values, and `--yes` to skip review for an unambiguous configuration or a corroborated package (a single published executable whose repository URL and pinned version match). Ambiguous or uncorroborated candidates still require an explicit `--command`. Existing conflicting entries require confirmation or `--overwrite`. Configuration alone does not verify that the server starts.
+Use `--global` for user configuration, `--env KEY=VALUE` for server environment values, and `--yes` to skip review for an unambiguous configuration or a corroborated package (a single published executable whose repository URL and pinned version match). `--transport stdio|http|sse` filters candidates when a server publishes both a package and a remote endpoint; without it, `--yes` prefers the pinned stdio package. Optional inputs and headers are skipped in non-interactive mode; required ones still fail. Ambiguous or uncorroborated candidates still require an explicit `--command` or a GitHub tree URL that identifies a monorepo subpackage. Existing conflicting entries require confirmation or `--overwrite`. Configuration alone does not verify that the server starts.
 
-Agent names accept `claude` for `claude-code` and `gemini` for `gemini-cli`. Set `GITHUB_TOKEN` or `GH_TOKEN` to raise the GitHub API rate limit used when listing Go `cmd/` directories.
+Agent names accept `claude` for `claude-code` and `gemini` for `gemini-cli`. Set `GITHUB_TOKEN` or `GH_TOKEN` to raise the GitHub API rate limit used when listing Go `cmd/` directories or monorepo workspaces.
 
 ## Go metadata
 

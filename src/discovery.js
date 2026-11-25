@@ -9,13 +9,73 @@ const addFormats = /** @type {any} */ (require('ajv-formats'));
 const schema = JSON.parse(readFileSync(new URL('../schemas/server-2025-12-11.json', import.meta.url), 'utf8'));
 const ajv = new Ajv({ strict: false }); addFormats(ajv);
 const validateServer = ajv.compile(schema);
-const supportedSchema = 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json';
+const supportedSchemas = new Set([
+	'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json',
+	'https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json',
+	'https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json',
+	'https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json'
+]);
+const legacySchema20250709 = 'https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json';
+const ignoredRegistryTypes = new Set(['oci', 'nuget', 'mcpb']);
 const inputFields = ['name', 'type', 'valueHint', 'value', 'variables', 'description', 'isRequired', 'isSecret', 'default', 'choices', 'format', 'placeholder', 'isRepeated'];
 function checkInput(input) {
 	if (Object.keys(input).some(key => !inputFields.includes(key)) || input.isRepeated) throw new Error('Unsupported input metadata');
 	for (const [name, variable] of Object.entries(input.variables || {})) {
 		if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || Object.keys(variable).some(key => !inputFields.includes(key)) || variable.variables) throw new Error('Unsupported variable metadata');
 	}
+}
+
+const snakeInputKeys = { is_required: 'isRequired', is_secret: 'isSecret', value_hint: 'valueHint', is_repeated: 'isRepeated' };
+const snakePkgKeys = { registry_type: 'registryType', registry_base_url: 'registryBaseUrl', runtime_hint: 'runtimeHint', runtime_arguments: 'runtimeArguments', package_arguments: 'packageArguments', environment_variables: 'environmentVariables', file_sha256: 'fileSha256' };
+
+function mapKeys(obj, mapping) {
+	if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+	const out = {};
+	for (const [k, v] of Object.entries(obj)) out[mapping[k] || k] = v;
+	return out;
+}
+
+function normalizeInput20250709(input) {
+	const mapped = mapKeys(input, snakeInputKeys);
+	if (mapped?.variables && typeof mapped.variables === 'object' && !Array.isArray(mapped.variables)) {
+		mapped.variables = Object.fromEntries(Object.entries(mapped.variables).map(([k, v]) => [k, mapKeys(v, snakeInputKeys)]));
+	}
+	return mapped;
+}
+
+function normalizeServerDoc(doc) {
+	if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return doc;
+	if (doc.$schema && !supportedSchemas.has(doc.$schema)) throw new Error('Invalid or unsupported server.json schema');
+	const isPre20251211 = !!doc.$schema && doc.$schema !== 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json';
+	const copy = { ...doc };
+	if (isPre20251211 && typeof copy.status === 'string' && ['active', 'deprecated', 'deleted'].includes(copy.status)) delete copy.status;
+	if (doc.$schema === legacySchema20250709) {
+		if (Array.isArray(copy.packages)) {
+			copy.packages = copy.packages.map(raw => {
+				const pkg = mapKeys(raw, snakePkgKeys);
+				if (Array.isArray(pkg.runtimeArguments)) pkg.runtimeArguments = pkg.runtimeArguments.map(normalizeInput20250709);
+				if (Array.isArray(pkg.packageArguments)) pkg.packageArguments = pkg.packageArguments.map(normalizeInput20250709);
+				if (Array.isArray(pkg.environmentVariables)) pkg.environmentVariables = pkg.environmentVariables.map(normalizeInput20250709);
+				return pkg;
+			});
+		}
+		if (Array.isArray(copy.remotes)) {
+			copy.remotes = copy.remotes.map(raw => {
+				const remote = { ...raw };
+				if (Array.isArray(remote.headers)) remote.headers = remote.headers.map(normalizeInput20250709);
+				return remote;
+			});
+		}
+	}
+	return copy;
+}
+
+/** @param {string} url @returns {string} */
+export function normalizeRepoUrl(url) {
+	let s = url.trim().replace(/^git\+/, '');
+	if (/^git@github\.com:/i.test(s)) s = `https://github.com/${s.slice('git@github.com:'.length)}`;
+	else if (/^(?:ssh:\/\/git@|git:\/\/)github\.com\//i.test(s)) s = `https://github.com/${s.replace(/^(?:ssh:\/\/git@|git:\/\/)github\.com\//i, '')}`;
+	return s.replace(/(?:\.git)?\/$|\.git$/g, '').toLowerCase();
 }
 
 const limit = 2 * 1024 * 1024;
@@ -62,17 +122,28 @@ function githubHeaders() {
 }
 
 export function repository(source) {
-	let match = /^([\w.-]+)\/([\w.-]+)$/.exec(source);
-	if (!match) {
+	let ref; let subpath; let owner; let name;
+	const shortMatch = /^([\w.-]+)\/([\w.-]+)$/.exec(source);
+	if (shortMatch) { owner = shortMatch[1]; name = shortMatch[2]; }
+	else {
 		let url; try { url = new URL(source); } catch { throw new Error('Invalid source'); }
 		if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('Invalid URL');
 		if (url.hostname !== 'github.com') return { endpoint: url.href };
 		if (url.protocol !== 'https:') throw new Error('GitHub repository URLs must use HTTPS');
-		match = /^\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.pathname);
-		if (!match || url.search || url.hash) throw new Error('Invalid repository URL');
+		if (url.search || url.hash) throw new Error('Invalid repository URL');
+		const repoMatch = /^\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.pathname);
+		if (repoMatch) { owner = repoMatch[1]; name = repoMatch[2]; }
+		else {
+			const treeMatch = /^\/([\w.-]+)\/([\w.-]+)\/tree\/([^/]+)(?:\/(.+?))?\/?$/.exec(url.pathname);
+			if (!treeMatch) throw new Error('Invalid repository URL');
+			owner = treeMatch[1]; name = treeMatch[2];
+			ref = decodeURIComponent(treeMatch[3]);
+			subpath = treeMatch[4] ? treeMatch[4].split('/').map(decodeURIComponent).join('/') : undefined;
+			if (['.', '..'].includes(ref) || (subpath && subpath.split('/').some(x => !x || x === '.' || x === '..'))) throw new Error('Invalid repository URL');
+		}
 	}
-	if (['.', '..'].includes(match[1]) || ['.', '..'].includes(match[2])) throw new Error('Invalid repository');
-	return { owner: match[1], name: match[2], url: `https://github.com/${match[1]}/${match[2]}` };
+	if (['.', '..'].includes(owner) || ['.', '..'].includes(name)) throw new Error('Invalid repository');
+	return { owner, name, url: `https://github.com/${owner}/${name}`, ...(ref ? { ref } : {}), ...(subpath ? { subpath } : {}) };
 }
 
 /** @returns {import('./domain/types.js').Candidate} */
@@ -83,25 +154,27 @@ export function goCandidate(manifest, moduleName, repo) {
 	return { name: repo.name, source: 'mcps.json', evidence: [repo.url], requires: go.requires, authoritative: true, pinned: true, server: { type: 'stdio', command: 'go', args: ['run', `${go.package}@${go.version}`], env: {} } };
 }
 
-/** @param {any} doc @param {string} source @returns {import('./domain/types.js').Candidate[]} */
-export function serverCandidates(doc, source) {
-	if (!doc || typeof doc !== 'object' || (doc.$schema && doc.$schema !== supportedSchema) || !validateServer(doc)) throw new Error('Invalid or unsupported server.json schema');
+/** @param {any} raw @param {string} source @returns {import('./domain/types.js').Candidate[]} */
+export function serverCandidates(raw, source) {
+	const doc = normalizeServerDoc(raw);
+	if (!doc || typeof doc !== 'object' || !validateServer(doc)) throw new Error('Invalid or unsupported server.json schema');
 	if (Object.keys(doc).some(key => !['$schema', '_meta', 'description', 'icons', 'name', 'packages', 'remotes', 'repository', 'title', 'version', 'websiteUrl'].includes(key))) throw new Error('Unsupported server metadata field');
 	/** @type {import('./domain/types.js').Candidate[]} */
 	const result = [];
 	if ((doc.packages !== undefined && !Array.isArray(doc.packages)) || (doc.remotes !== undefined && !Array.isArray(doc.remotes))) throw new Error('Invalid server metadata');
 	for (const pkg of doc.packages || []) {
+		if (ignoredRegistryTypes.has(pkg?.registryType)) continue;
 		if (!['npm', 'pypi'].includes(pkg.registryType) || pkg.transport?.type !== 'stdio' || typeof pkg.identifier !== 'string' || !pkg.identifier) throw new Error('Unsupported or incomplete package metadata');
 		if (Object.keys(pkg.transport).some(key => key !== 'type')) throw new Error('Unsupported transport metadata');
 		if (Object.keys(pkg).some(key => !['registryType', 'identifier', 'version', 'transport', 'runtimeHint', 'runtimeArguments', 'packageArguments', 'environmentVariables', 'registryBaseUrl', 'fileSha256'].includes(key))) throw new Error('Unsupported package metadata field');
 		if (!(pkg.registryType === 'npm' ? /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(pkg.identifier) : /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(pkg.identifier)) || (pkg.version !== undefined && !/^[A-Za-z0-9][A-Za-z0-9.+_-]*$/.test(pkg.version)) || (pkg.runtimeHint && pkg.runtimeHint !== (pkg.registryType === 'npm' ? 'npx' : 'uvx')) || (pkg.registryBaseUrl && pkg.registryBaseUrl.replace(/\/$/, '') !== (pkg.registryType === 'npm' ? 'https://registry.npmjs.org' : 'https://pypi.org')) || pkg.fileSha256) throw new Error('Unsupported or invalid package metadata');
 		const inputs = [];
-		const args = (values = []) => values.flatMap(x => {
+		const args = (values = []) => values.map(x => {
 			checkInput(x);
 			if (x.type === 'named' && !/^--?[A-Za-z0-9][A-Za-z0-9-]*$/.test(x.name)) throw new Error('Unsupported argument metadata');
-			const token = { label: x.name || x.valueHint || 'argument', descriptor: x };
+			const token = { flag: x.type === 'named' ? x.name : undefined, label: x.name || x.valueHint || 'argument', descriptor: x };
 			inputs.push(token);
-			return x.type === 'named' ? [x.name, token] : [token];
+			return token;
 		});
 		const env = Object.create(null); const requiredEnv = []; const pendingEnv = [];
 		for (const value of pkg.environmentVariables || []) { checkInput(value); if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value.name || '')) throw new Error('Invalid environment metadata'); if (typeof value.value === 'string' && !/[{}]/.test(value.value)) env[value.name] = value.value; else { pendingEnv.push(value); if (value.isRequired) requiredEnv.push(value.name); } }
@@ -124,7 +197,11 @@ export function serverCandidates(doc, source) {
 
 /** @param {(message: string) => void} [report] @returns {import('./ports/index.js').DiscoveryPort} */
 export function createDiscovery(report = () => {}) {
-	async function enrich(candidates, repo) {
+	async function file(repo, path, subpath = repo.subpath) {
+		const target = subpath ? `${subpath}/${path}` : path;
+		return fetchText(`https://raw.githubusercontent.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/${encodeURIComponent(repo.ref || 'HEAD')}/${target}`, true);
+	}
+	async function enrich(candidates, repo, subpath = repo.subpath) {
 		for (const candidate of candidates) {
 			candidate.evidence = [repo.url, candidate.source];
 			const pkg = candidate.package; if (!pkg) continue;
@@ -133,25 +210,80 @@ export function createDiscovery(report = () => {}) {
 				const bins = typeof data?.bin === 'string' ? [pkg.identifier.split('/').at(-1)] : Object.keys(data?.bin || {});
 				candidate.executables = bins.filter(bin => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin));
 			} else if (pkg.registryType === 'pypi') {
-				const raw = await file(repo, 'pyproject.toml');
+				const raw = await file(repo, 'pyproject.toml', subpath);
 				if (raw) { const project = /** @type {any} */ (TOML.parse(raw).project); if (project?.name?.toLowerCase() === pkg.identifier.toLowerCase()) candidate.executables = Object.keys(project.scripts || {}).filter(bin => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)); }
 			}
 		}
 		return candidates;
 	}
-	async function file(repo, path) {
-		return fetchText(`https://raw.githubusercontent.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/HEAD/${path}`, true);
+	function makeSameRepo(repo) {
+		const expected = normalizeRepoUrl(repo.url);
+		/** @type {Promise<string | null> | null} */
+		let redirectPromise = null;
+		const resolveRedirect = () => (redirectPromise ??= (async () => {
+			try {
+				const res = await fetch(repo.url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(10000) });
+				const loc = [301, 302, 307, 308].includes(res.status) ? res.headers.get('location') : null;
+				if (!loc) return null;
+				const next = new URL(loc, repo.url);
+				return next.hostname === 'github.com' ? normalizeRepoUrl(next.href) : null;
+			} catch { return null; }
+		})());
+		return async url => {
+			if (typeof url !== 'string') return false;
+			const actual = normalizeRepoUrl(url);
+			if (actual === expected) return true;
+			if (!actual.startsWith('https://github.com/')) return false;
+			return (await resolveRedirect()) === actual;
+		};
+	}
+	async function inspectPackageFiles(repo, nodeFile, pythonFile, sameRepo) {
+		/** @type {import('./domain/types.js').Candidate[]} */
+		const out = [];
+		if (nodeFile) {
+			const pkg = JSON.parse(nodeFile);
+			if (!pkg.private && typeof pkg.name === 'string' && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(pkg.name) && pkg.bin) {
+				const published = await fetchJson(`https://registry.npmjs.org/${encodeURIComponent(pkg.name)}`, true);
+				const latest = published?.['dist-tags']?.latest; const data = published?.versions?.[latest];
+				if (data && /^[0-9][A-Za-z0-9.+_-]*$/.test(latest || '') && await sameRepo(typeof data.repository === 'string' ? data.repository : data.repository?.url)) {
+					const bins = typeof data.bin === 'string' ? [pkg.name.split('/').at(-1)] : Object.keys(data.bin || {});
+					const corroborated = bins.length === 1;
+					for (const bin of bins) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) out.push({ name: bin, source: 'npm package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, server: { type: 'stdio', command: 'npx', args: ['-y', '--package', `${pkg.name}@${latest}`, bin], env: {} } });
+				} else report('npm package missing or repository does not match');
+			}
+		}
+		if (pythonFile) {
+			const project = /** @type {any} */ (TOML.parse(pythonFile).project);
+			if (typeof project?.name === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(project.name) && project.scripts) {
+				const published = await fetchJson(`https://pypi.org/pypi/${encodeURIComponent(project.name)}/json`, true);
+				const urls = Object.values(published?.info?.project_urls || {});
+				let matched = false;
+				for (const url of urls) if (await sameRepo(url)) { matched = true; break; }
+				if (/^[0-9][A-Za-z0-9.+_-]*$/.test(published?.info?.version || '') && matched) {
+					const scripts = Object.keys(project.scripts);
+					const corroborated = scripts.length === 1;
+					for (const bin of scripts) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) out.push({ name: bin, source: 'PyPI package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, server: { type: 'stdio', command: 'uvx', args: ['--from', `${project.name}==${published.info.version}`, bin], env: {} } });
+				} else report('PyPI package missing or repository does not match');
+			}
+		}
+		return out;
 	}
 	return {
 		resolve: async source => repository(source),
 		readServerManifest: async repo => { const raw = await file(repo, 'server.json'); return raw === null ? null : enrich(serverCandidates(JSON.parse(raw), 'server.json'), repo); },
 		findRegistryCandidates: async repo => {
 			let cursor; let count = 0; const found = [];
+			const expected = normalizeRepoUrl(repo.url);
 			try {
 				do {
 					const query = new URLSearchParams({ search: repo.name, version: 'latest', limit: '100' }); if (cursor) query.set('cursor', cursor);
 					const data = await fetchJson(`https://registry.modelcontextprotocol.io/v0.1/servers?${query}`);
-					for (const item of data.servers || []) { if (++count > 100) throw new Error('Registry search limit reached'); const server = item.server; if (server?.repository?.url?.replace(/(?:\.git)?\/$|\.git$/g, '').toLowerCase() === repo.url.toLowerCase() && item._meta?.['io.modelcontextprotocol.registry/official']?.status === 'active') found.push(...serverCandidates(server, 'MCP registry')); }
+					for (const item of data.servers || []) {
+						if (++count > 100) throw new Error('Registry search limit reached');
+						const server = item.server;
+						const repoMatches = typeof server?.repository?.url === 'string' && normalizeRepoUrl(server.repository.url) === expected && (!repo.subpath || server.repository.subfolder === repo.subpath);
+						if (repoMatches && item._meta?.['io.modelcontextprotocol.registry/official']?.status === 'active') found.push(...serverCandidates(server, 'MCP registry'));
+					}
 					cursor = data.metadata?.nextCursor;
 					if (cursor && count >= 100) throw new Error('Registry search limit reached');
 				} while (cursor);
@@ -162,37 +294,50 @@ export function createDiscovery(report = () => {}) {
 		findPackageCandidates: async repo => {
 			const [manifest, mod, nodeFile, pythonFile] = await Promise.all([file(repo, 'mcps.json'), file(repo, 'go.mod'), file(repo, 'package.json'), file(repo, 'pyproject.toml')]);
 			if (manifest) { const moduleName = /^module\s+(\S+)/m.exec(mod || '')?.[1]; return [goCandidate(JSON.parse(manifest), moduleName, repo)]; }
+			const sameRepo = makeSameRepo(repo);
 			/** @type {import('./domain/types.js').Candidate[]} */
-			const candidates = [];
-			const sameRepo = url => typeof url === 'string' && url.replace(/^git\+/, '').replace(/(?:\.git)?\/$|\.git$/g, '').toLowerCase() === repo.url.toLowerCase();
-			if (nodeFile) {
-				const pkg = JSON.parse(nodeFile);
-				if (typeof pkg.name === 'string' && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(pkg.name) && pkg.bin) {
-					const published = await fetchJson(`https://registry.npmjs.org/${encodeURIComponent(pkg.name)}`, true);
-					const latest = published?.['dist-tags']?.latest; const data = published?.versions?.[latest];
-					if (data && /^[0-9][A-Za-z0-9.+_-]*$/.test(latest || '') && sameRepo(typeof data.repository === 'string' ? data.repository : data.repository?.url)) {
-						const bins = typeof data.bin === 'string' ? [pkg.name.split('/').at(-1)] : Object.keys(data.bin || {});
-						const corroborated = bins.length === 1;
-						for (const bin of bins) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) candidates.push({ name: bin, source: 'npm package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, server: { type: 'stdio', command: 'npx', args: ['-y', '--package', `${pkg.name}@${latest}`, bin], env: {} } });
-					} else report('npm package missing or repository does not match');
+			const candidates = await inspectPackageFiles(repo, nodeFile, pythonFile, sameRepo);
+			if (!candidates.length && !repo.subpath) {
+				const pkg = nodeFile ? JSON.parse(nodeFile) : null;
+				let patterns = Array.isArray(pkg?.workspaces) ? pkg.workspaces : (Array.isArray(pkg?.workspaces?.packages) ? pkg.workspaces.packages : []);
+				if (!patterns.length && nodeFile) {
+					const pnpmWorkspace = await file(repo, 'pnpm-workspace.yaml');
+					if (pnpmWorkspace) patterns = [...pnpmWorkspace.matchAll(/^\s*-\s*['"]?([^'"#\r\n]+?)['"]?\s*$/gm)].map(m => m[1].trim());
 				}
-			}
-			if (pythonFile) {
-				const project = /** @type {any} */ (TOML.parse(pythonFile).project);
-				if (typeof project?.name === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(project.name) && project.scripts) {
-					const published = await fetchJson(`https://pypi.org/pypi/${encodeURIComponent(project.name)}/json`, true);
-					const urls = Object.values(published?.info?.project_urls || {});
-					if (/^[0-9][A-Za-z0-9.+_-]*$/.test(published?.info?.version || '') && urls.some(sameRepo)) {
-						const scripts = Object.keys(project.scripts);
-						const corroborated = scripts.length === 1;
-						for (const bin of scripts) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) candidates.push({ name: bin, source: 'PyPI package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, server: { type: 'stdio', command: 'uvx', args: ['--from', `${project.name}==${published.info.version}`, bin], env: {} } });
-					} else report('PyPI package missing or repository does not match');
+				const parents = [...new Set(patterns.filter(p => typeof p === 'string' && p.endsWith('/*')).map(p => p.slice(0, -2).replace(/^\.\//, '').replace(/\/+$/, '')).filter(p => p && !p.split('/').some(s => !s || s === '.' || s === '..' || s.includes('*'))))].slice(0, 5);
+				/** @type {string[]} */
+				const subdirs = [];
+				for (const parent of parents) {
+					if (subdirs.length >= 100) break;
+					const entries = await fetchJson(`https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/${parent.split('/').map(encodeURIComponent).join('/')}`, true, githubHeaders());
+					if (Array.isArray(entries)) for (const entry of entries) if (entry.type === 'dir' && /^[A-Za-z0-9][\w.-]*$/.test(entry.name) && subdirs.length < 100) subdirs.push(`${parent}/${entry.name}`);
+				}
+				for (let i = 0; i < subdirs.length; i += 10) {
+					const batch = await Promise.all(subdirs.slice(i, i + 10).map(async sub => {
+						const [subServer, subNode, subPython] = await Promise.all([file(repo, 'server.json', sub), file(repo, 'package.json', sub), file(repo, 'pyproject.toml', sub)]);
+						if (subServer) { try { return await enrich(serverCandidates(JSON.parse(subServer), `${sub}/server.json`), repo, sub); } catch { /* ignore invalid workspace server.json */ } }
+						return inspectPackageFiles(repo, subNode, subPython, sameRepo);
+					}));
+					candidates.push(...batch.flat());
 				}
 			}
 			if (mod) {
 				const moduleName = /^module\s+(\S+)/m.exec(mod)?.[1];
-				const entries = await fetchJson(`https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/cmd`, true, githubHeaders());
-				if (Array.isArray(entries)) for (const entry of entries.slice(0, 100)) if (entry.type === 'dir' && /^[A-Za-z0-9][\w.-]*$/.test(entry.name) && moduleName && /^[A-Za-z0-9][A-Za-z0-9._~+\/-]*$/.test(moduleName) && !moduleName.split('/').some(x => x === '..' || x === '.')) candidates.push({ name: entry.name, source: 'Go cmd directory', evidence: [repo.url], requires: ['go'], authoritative: false, pinned: false, server: { type: 'stdio', command: 'go', args: ['run', `${moduleName}/cmd/${entry.name}@latest`], env: {} } });
+				const cmdPath = repo.subpath ? `${repo.subpath}/cmd` : 'cmd';
+				const [entries, mainGo] = await Promise.all([
+					fetchJson(`https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/${cmdPath.split('/').map(encodeURIComponent).join('/')}`, true, githubHeaders()),
+					file(repo, 'main.go')
+				]);
+				const validModule = moduleName && /^[A-Za-z0-9][A-Za-z0-9._~+\/-]*$/.test(moduleName) && !moduleName.split('/').some(x => x === '..' || x === '.');
+				if (validModule && mainGo && /^\s*package\s+main\b/m.test(mainGo)) {
+					const pkgPath = repo.subpath ? `${moduleName}/${repo.subpath}` : moduleName;
+					const name = repo.subpath ? /** @type {string} */ (repo.subpath.split('/').at(-1)) : repo.name;
+					candidates.push({ name, source: 'Go root package', evidence: [repo.url], requires: ['go'], authoritative: false, pinned: false, server: { type: 'stdio', command: 'go', args: ['run', `${pkgPath}@latest`], env: {} } });
+				}
+				if (Array.isArray(entries)) for (const entry of entries.slice(0, 100)) if (entry.type === 'dir' && /^[A-Za-z0-9][\w.-]*$/.test(entry.name) && validModule) {
+					const base = repo.subpath ? `${moduleName}/${repo.subpath}` : moduleName;
+					candidates.push({ name: entry.name, source: 'Go cmd directory', evidence: [repo.url], requires: ['go'], authoritative: false, pinned: false, server: { type: 'stdio', command: 'go', args: ['run', `${base}/cmd/${entry.name}@latest`], env: {} } });
+				}
 				if (Array.isArray(entries) && entries.length > 100) report('Go candidate limit reached');
 			}
 			return candidates;

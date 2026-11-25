@@ -11,15 +11,17 @@ npx mcps add illescasDaniel/codenav-mcp -a codex -a claude-code
 npx mcps add illescasDaniel/codenav-go-mcp -a opencode -g
 npx mcps add owner/repo --name navigation --env KEY=value
 npx mcps add owner/repo --command /path/to/server --arg value
+npx mcps add https://github.com/owner/repo/tree/main/packages/server -a codex -y
+npx mcps add owner/repo --transport http -a codex -y
 ```
 
-Without `-a`, select detected agents interactively; explicit repeated `-a` selects targets. Support Codex, Claude Code, OpenCode, Cursor and Gemini CLI. `-g` selects global scope. ZCode is a possible later adapter; GLM running through an already supported client uses that client.
+Without `-a`, select detected agents interactively; explicit repeated `-a` selects targets. Support Codex, Claude Code, OpenCode, Cursor and Gemini CLI, with `claude` and `gemini` as aliases. `-g` selects global scope; `--transport` filters stdio/http/sse candidates. ZCode is a possible later adapter; GLM running through an already supported client uses that client.
 
 ## Resolution
 
-1. Read and validate explicit MCP `server.json` metadata in the repository, or match an MCP registry record to the exact repository URL.
-2. If insufficient, inspect npm, Python or Go package metadata and confirm the published package where applicable. Discovery proposes candidates rather than assuming any executable is an MCP server.
-3. Present multiple candidates for selection. If necessary information remains missing, ask for it or accept explicit command and arguments. Non-interactive mode fails rather than guessing.
+1. Read and validate explicit MCP `server.json` metadata in the repository, or match an MCP registry record to the exact repository URL. Older supported schemas are normalized; unsupported package types are skipped when another supported entry remains.
+2. If insufficient, inspect npm, Python or Go package metadata and confirm the published package where applicable. A GitHub tree URL selects a ref/subpath; bare monorepo URLs inspect npm/pnpm workspace children. Discovery proposes candidates rather than assuming any executable is an MCP server.
+3. Present multiple candidates for selection. If necessary information remains missing, ask for it or accept explicit command and arguments. Non-interactive mode fails rather than guessing, except for corroborated packages and an unambiguous stdio default when both a package and remote endpoints are published.
 
 Go module metadata does not identify the intended server command. Define a versioned, namespaced metadata extension for Go launch details after checking the standard's extension rules. Do not claim the official registry supports Go modules. A Go command can use `go run <module>/<command>@<version>` when explicitly identified; prerequisite tools such as `gopls` must be reported.
 

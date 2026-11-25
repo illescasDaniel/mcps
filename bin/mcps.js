@@ -16,6 +16,7 @@ const help = `Usage: mcps add <owner/repo|URL> [options]
                         cursor, gemini-cli (gemini); repeatable
   -g, --global          Use global configuration
   -n, --name <name>     Override server name
+      --transport <t>   Filter candidate transport: stdio, http, sse
       --command <path>  Explicit server executable
       --arg <value>     Command argument (repeatable)
       --env <KEY=VALUE> Environment variable (repeatable)
@@ -24,10 +25,25 @@ const help = `Usage: mcps add <owner/repo|URL> [options]
   -h, --help            Show this help
 Exit status: 0 success; nonzero on failure or cancellation.`;
 
+const normalizeTransport = value => value === 'streamable-http' ? 'http' : value;
+
+/** @param {import('../src/domain/types.js').Candidate} candidate */
+function describeCandidate(candidate) {
+	if (candidate.server.type === 'stdio') {
+		const cmd = [candidate.server.command, ...candidate.server.args].join(' ');
+		const pkg = candidate.package ? ` (${candidate.package.spec})` : '';
+		return `${candidate.name} (${candidate.source}) — stdio: ${cmd}${pkg}`;
+	}
+	const url = new URL(candidate.server.url);
+	return `${candidate.name} (${candidate.source}) — ${candidate.server.type}: ${url.origin}${url.pathname}`;
+}
+
 async function main() {
-	const { values, positionals } = parseArgs({ allowPositionals: true, options: { agent: { type: 'string', short: 'a', multiple: true }, global: { type: 'boolean', short: 'g' }, name: { type: 'string', short: 'n' }, command: { type: 'string' }, arg: { type: 'string', multiple: true }, env: { type: 'string', multiple: true }, yes: { type: 'boolean', short: 'y' }, overwrite: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+	const { values, positionals } = parseArgs({ allowPositionals: true, options: { agent: { type: 'string', short: 'a', multiple: true }, global: { type: 'boolean', short: 'g' }, name: { type: 'string', short: 'n' }, transport: { type: 'string' }, command: { type: 'string' }, arg: { type: 'string', multiple: true }, env: { type: 'string', multiple: true }, yes: { type: 'boolean', short: 'y' }, overwrite: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
 	if (values.help) { console.log(help); return; }
 	if (positionals.length !== 2 || positionals[0] !== 'add') throw new Error(help);
+	const transport = values.transport ? normalizeTransport(values.transport) : undefined;
+	if (transport && !['stdio', 'http', 'sse'].includes(transport)) throw new Error('Invalid transport');
 	const env = Object.create(null);
 	for (const pair of values.env || []) { const i = pair.indexOf('='); if (i < 1) throw new Error('Invalid environment assignment'); env[pair.slice(0, i)] = pair.slice(i + 1); }
 	const interactive = !!(stdin.isTTY && stdout.isTTY); let muted = false;
@@ -38,13 +54,13 @@ async function main() {
 	const interaction = {
 		isInteractive: () => interactive,
 		report: message => console.log(message),
-		chooseCandidate: async candidates => { candidates.forEach((x, i) => console.log(`${i + 1}. ${x.name} (${x.source})`)); const n = Number(await ask('Select candidate number: ')); return candidates[n - 1] || null; },
+		chooseCandidate: async candidates => { candidates.forEach((x, i) => console.log(`${i + 1}. ${describeCandidate(x)}`)); const n = Number(await ask('Select candidate number: ')); return candidates[n - 1] || null; },
 		chooseAgents: async (all, detected) => { console.log(`Agents: ${all.join(', ')}; detected: ${detected.join(', ') || 'none'}`); const answer = await ask('Choose agents (comma separated): '); const chosen = answer.split(',').map(x => normalizeAgent(x.trim())).filter(Boolean); if (!chosen.every(isAgent)) throw new Error('Invalid agent'); if (chosen.some(x => !all.includes(x))) throw new Error('Invalid agent'); return chosen; },
 		confirmPreview: async (candidate, agents, scope) => { const server = candidate.server.type === 'stdio' ? { type: 'stdio', command: candidate.server.command, args: candidate.server.args.map((arg, i) => candidate.sensitiveArgs?.includes(i) ? '[redacted]' : arg), environment: Object.keys(candidate.server.env) } : { type: candidate.server.type, url: new URL(candidate.server.url).origin + new URL(candidate.server.url).pathname, headers: Object.keys(candidate.server.headers) }; console.log(JSON.stringify({ name: candidate.name, source: candidate.source, evidence: candidate.evidence, server, agents, scope }, null, 2)); return /^y(es)?$/i.test(await ask('Write configuration? [y/N] ')); },
 		confirmOverwrite: async (agent, name) => /^y(es)?$/i.test(await ask(`Replace ${name} in ${agent}? [y/N] `))
 		,inputSecret: async label => { if (!rl) throw new Error('Interactive input unavailable'); stdout.write(`${label}: `); muted = true; try { return await rl.question(''); } finally { muted = false; stdout.write('\n'); } },
 		inputValue: async label => ask(`${label}: `)
 	};
-	try { const selected = (values.agent || []).map(normalizeAgent); if (!selected.every(isAgent)) throw new Error('Invalid agent'); const result = await install({ source: positionals[1], agents: selected, scope: values.global ? 'global' : 'project', name: values.name, command: values.command, args: values.arg || [], env, yes: !!values.yes, overwrite: !!values.overwrite }, { discovery: createDiscovery(interaction.report), interaction, runtime, config }); for (const target of result.targets) console.log(`${target.agent}: ${target.status}${target.message ? ` (${target.message})` : ''}`); if (!result.success) process.exitCode = 1; } finally { rl?.close(); }
+	try { const selected = (values.agent || []).map(normalizeAgent); if (!selected.every(isAgent)) throw new Error('Invalid agent'); const result = await install({ source: positionals[1], agents: selected, scope: values.global ? 'global' : 'project', name: values.name, transport: /** @type {'stdio' | 'http' | 'sse' | undefined} */ (transport), command: values.command, args: values.arg || [], env, yes: !!values.yes, overwrite: !!values.overwrite }, { discovery: createDiscovery(interaction.report), interaction, runtime, config }); for (const target of result.targets) console.log(`${target.agent}: ${target.status}${target.message ? ` (${target.message})` : ''}`); if (!result.success) process.exitCode = 1; } finally { rl?.close(); }
 }
 main().catch(error => { console.error(`mcps: ${error.message}`); process.exitCode = 1; });
