@@ -1,0 +1,14 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"allowJs": true,
+		"checkJs": true,
+		"noEmit": true,
+		"strict": true,
+		"noImplicitAny": false,
+		"skipLibCheck": true
+	},
+	"include": ["bin/mcps.js", "src/install.js", "src/adapters.js", "src/discovery.js", "src/domain/**/*.ts", "src/ports/**/*.ts"]
+}

@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { install } from '../src/install.js';
+
+const candidate = { name: 'example', source: 'server.json', evidence: [], requires: [], authoritative: true, pinned: true, server: { type: 'stdio', command: 'node', args: ['server.js'], env: {} } };
+const request = { source: 'owner/repo', agents: ['codex', 'cursor'], scope: 'project', args: [], env: {}, yes: true, overwrite: false };
+function fixture(overrides = {}) {
+	const writes = [];
+	return { writes, discovery: { resolve: async () => ({ owner: 'owner', name: 'repo', url: 'https://github.com/owner/repo' }), readServerManifest: async () => candidate, findRegistryCandidates: async () => [], findPackageCandidates: async () => [] }, interaction: { isInteractive: () => false, report: () => {}, chooseCandidate: async () => null, chooseAgents: async () => null, confirmPreview: async () => true, confirmOverwrite: async () => false }, runtime: { detectAgents: async () => [], hasExecutable: async () => true }, config: { inspect: async () => ({ kind: 'absent' }), write: async (...args) => writes.push(args) }, ...overrides };
+}
+
+test('given selected agents, when installing, then structured arguments are written', async () => {
+	const ports = fixture();
+	const result = await install(request, ports);
+	assert.equal(result.success, true);
+	assert.equal(ports.writes.length, 2);
+	assert.deepEqual(ports.writes[0][3].args, ['server.js']);
+});
+
+test('given inferred candidates, when installing non-interactively, then installation is refused', async () => {
+	const ports = fixture();
+	ports.discovery.readServerManifest = async () => ({ ...candidate, authoritative: false });
+	await assert.rejects(install(request, ports), /confirm|candidate/i);
+	assert.equal(ports.writes.length, 0);
+});
+
+test('given a partial write failure, when retrying, then successes are retained without duplication', async () => {
+	const ports = fixture();
+	ports.config.write = async (agent) => { if (agent === 'cursor') throw new Error('failed'); ports.writes.push(agent); };
+	const result = await install(request, ports);
+	assert.equal(result.success, false);
+	assert.deepEqual(result.targets.map(x => x.status), ['written', 'failed']);
+	ports.config.inspect = async agent => ({ kind: agent === 'codex' ? 'identical' : 'absent' });
+	ports.config.write = async agent => ports.writes.push(agent);
+	const retry = await install(request, ports);
+	assert.deepEqual(retry.targets.map(x => x.status), ['unchanged', 'written']);
+	assert.deepEqual(ports.writes, ['codex', 'cursor']);
+});
+
+test('given a secret authorization header, when installing, then the secret is not reported', async () => {
+	const ports = fixture(); const messages = [];
+	ports.discovery.readServerManifest = async () => ({ ...candidate, server: { type: 'http', url: 'https://example.test/mcp?secret=value', headers: {} }, requiredHeaders: ['Authorization'] });
+	ports.interaction = { ...ports.interaction, isInteractive: () => true, inputSecret: async () => 'secret-token', report: message => messages.push(message) };
+	await install({ ...request, yes: false }, ports);
+	assert.equal(ports.writes[0][3].headers.Authorization, 'secret-token');
+	assert.ok(messages.every(x => !x.includes('secret-token') && !x.includes('secret=value')));
+});
+
+test('given existing entries, when installing, then identical entries are skipped and conflicts require permission', async () => {
+	const ports = fixture();
+	ports.config.inspect = async agent => agent === 'codex' ? { kind: 'identical' } : { kind: 'conflict', server: candidate.server };
+	const result = await install(request, ports);
+	assert.equal(result.success, false);
+	assert.deepEqual(result.targets.map(x => x.status), ['unchanged', 'skipped']);
+	assert.equal(ports.writes.length, 0);
+});
+
+test('given required interactive input, when installing, then it is collected without reporting the secret', async () => {
+	const ports = fixture(); const output = [];
+	ports.discovery.readServerManifest = async () => ({ ...candidate, requiredEnv: ['TOKEN'] });
+	ports.interaction = { ...ports.interaction, isInteractive: () => true, inputSecret: async () => 'private-value', report: x => output.push(x) };
+	const result = await install({ ...request, yes: false }, ports);
+	assert.equal(result.success, true); assert.equal(ports.writes[0][3].env.TOKEN, 'private-value');
+	assert.ok(output.every(x => !x.includes('private-value')));
+});
+
+test('given missing input or runtime, when installing, then no configuration is written', async () => {
+	const ports = fixture(); ports.discovery.readServerManifest = async () => ({ ...candidate, requiredEnv: ['TOKEN'] });
+	await assert.rejects(install(request, ports), /TOKEN/); assert.equal(ports.writes.length, 0);
+	ports.discovery.readServerManifest = async () => candidate; ports.runtime.hasExecutable = async () => false;
+	await assert.rejects(install(request, ports), /runtime/i); assert.equal(ports.writes.length, 0);
+});
+
+test('given an explicit command, when installing, then individual arguments and environment are preserved', async () => {
+	const ports = fixture();
+	await install({ ...request, command: 'node', args: ['path with spaces', '$(echo nope)'], env: { TOKEN: 'hidden' }, name: 'custom' }, ports);
+	assert.deepEqual(ports.writes[0][3], { type: 'stdio', command: 'node', args: ['path with spaces', '$(echo nope)'], env: { TOKEN: 'hidden' } });
+});
+
+test('given an invalid agent or environment key, when installing, then no configuration is written', async () => {
+	const ports = fixture(); await assert.rejects(install({ ...request, agents: ['bad'] }, ports), /agent/i);
+	await assert.rejects(install({ ...request, env: { 'BAD=KEY': 'value' } }, ports), /environment/i);
+	assert.equal(ports.writes.length, 0);
+});
+
+test('given ambiguous candidates, when installing, then a selection is required', async () => {
+	const ports = fixture(); ports.discovery.readServerManifest = async () => [candidate, { ...candidate, name: 'second' }];
+	await assert.rejects(install(request, ports), /confirm|candidate/i);
+	ports.interaction.isInteractive = () => true; ports.interaction.chooseCandidate = async items => items[1];
+	const result = await install({ ...request, yes: false }, ports);
+	assert.equal(result.success, true); assert.equal(ports.writes[0][2], 'second');
+});
+
+test('given an explicit HTTP endpoint, when installing, then it is written without a local runtime', async () => {
+	const ports = fixture(); ports.discovery.resolve = async () => ({ endpoint: 'http://localhost:1234/mcp' });
+	const result = await install({ ...request, name: 'remote' }, ports);
+	assert.equal(result.success, true); assert.equal(ports.writes[0][3].url, 'http://localhost:1234/mcp');
+});
+
+test('given missing Go prerequisites, when installing, then they are reported without installation', async () => {
+	const ports = fixture(); const messages = [];
+	ports.discovery.readServerManifest = async () => ({ ...candidate, requires: ['gopls'], server: { type: 'stdio', command: 'go', args: ['run', 'example.org/a/cmd/s@v1.2.3'], env: {} } });
+	ports.runtime.hasExecutable = async value => value !== 'gopls'; ports.interaction.report = value => messages.push(value);
+	assert.equal((await install(request, ports)).success, true); assert.ok(messages.some(x => x.includes('gopls')));
+});

@@ -1,0 +1,128 @@
+/** @type {import('./domain/types.js').Agent[]} */
+const supported = ['codex', 'claude-code', 'opencode', 'cursor', 'gemini-cli'];
+/** @param {import('./domain/types.js').InputDescriptor} input */
+const asSecret = input => ({ ...input, isSecret: true, variables: Object.fromEntries(Object.entries(input.variables || {}).map(([key, value]) => [key, { ...value, isSecret: true }])) });
+
+/** @param {string} label @param {import('./domain/types.js').InputDescriptor} descriptor @param {import('./ports/index.js').UserInteractionPort} interaction @param {boolean} yes @returns {Promise<{value: string, secret: boolean}>} */
+async function resolveValue(label, descriptor, interaction, yes) {
+	let value = descriptor.value ?? descriptor.default;
+	if (value === undefined) {
+		if (yes || !interaction.isInteractive()) throw new Error(`Missing required input: ${label}`);
+		const input = descriptor.isSecret ? interaction.inputSecret : interaction.inputValue;
+		if (!input) throw new Error(`Missing required input: ${label}`);
+		value = await input(label);
+	}
+	if (typeof value !== 'string' || (!value && descriptor.isRequired) || (descriptor.choices && !descriptor.choices.includes(value)) || (descriptor.format === 'number' && (!value || !Number.isFinite(Number(value)))) || (descriptor.format === 'boolean' && !['true', 'false'].includes(value))) throw new Error(`Invalid input: ${label}`);
+	let secret = !!descriptor.isSecret;
+	for (const [key, variable] of Object.entries(descriptor.variables || {})) {
+		if (!value.includes(`{${key}}`)) continue;
+		const result = await resolveValue(key, variable, interaction, yes); value = value.replaceAll(`{${key}}`, result.value); secret ||= result.secret;
+	}
+	if (/\{[^{}]+\}/.test(value)) throw new Error(`Unresolved input variable: ${label}`);
+	return { value, secret };
+}
+
+/** @param {import('./domain/types.js').InstallRequest} request @param {import('./ports/index.js').InstallPorts} ports @returns {Promise<import('./domain/types.js').InstallResult>} */
+export async function install(request, ports) {
+	const { discovery, interaction, runtime, config } = ports;
+	if (request.agents.some(agent => !supported.includes(agent))) throw new Error('Invalid agent');
+	if (Object.keys(request.env).some(key => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) throw new Error('Invalid environment key');
+	/** @type {import('./domain/types.js').Candidate} */
+	let candidate;
+	if (request.command) {
+		candidate = { name: request.name || 'server', source: 'explicit command', evidence: [], requires: [], authoritative: true, pinned: true, server: { type: 'stdio', command: request.command, args: request.args, env: request.env } };
+	} else {
+		const source = await discovery.resolve(request.source);
+		if ('endpoint' in source) candidate = { name: request.name || new URL(source.endpoint).hostname, source: 'explicit endpoint', evidence: [], requires: [], authoritative: true, pinned: true, server: { type: 'http', url: source.endpoint, headers: {} } };
+		else {
+			const manifest = await discovery.readServerManifest(source);
+			/** @type {import('./domain/types.js').Candidate[]} */
+			let candidates = manifest ? (Array.isArray(manifest) ? manifest : [manifest]) : [];
+			if (!candidates.length) candidates = await discovery.findRegistryCandidates(source);
+			if (!candidates.length) candidates = await discovery.findPackageCandidates(source);
+			if (!candidates.length) {
+				if (request.yes || !interaction.isInteractive() || !interaction.inputValue) throw new Error('No server candidate found; provide --command');
+				const command = await interaction.inputValue('Server executable');
+				if (!command) throw new Error('No server command provided');
+				const args = [];
+				for (;;) { const arg = await interaction.inputValue('Argument (blank to finish)'); if (!arg) break; args.push(arg); }
+				candidates = [{ name: request.name || source.name, source: 'interactive command', evidence: [source.url], requires: [], authoritative: true, pinned: true, server: { type: 'stdio', command, args, env: {} } }];
+			}
+			if (candidates.length > 1 || !candidates[0].authoritative || !candidates[0].pinned) {
+				if (request.yes || !interaction.isInteractive()) throw new Error('Candidate requires interactive confirmation or explicit command');
+				const chosen = await interaction.chooseCandidate(candidates);
+				if (!chosen) throw new Error('Cancelled');
+				candidate = chosen;
+			} else candidate = candidates[0];
+		}
+	}
+	if (request.name) candidate = { ...candidate, name: request.name };
+	if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(candidate.name)) throw new Error('Invalid server name');
+	if (candidate.package) {
+		if (candidate.server.type !== 'stdio') throw new Error('Package requires stdio transport');
+		const pkg = candidate.package; let executable;
+		if (candidate.executables?.length === 1 && pkg.registryType === 'npm') executable = candidate.executables[0];
+		else {
+			if (request.yes || !interaction.isInteractive() || !interaction.inputValue) throw new Error('Executable requires selection or an explicit --command');
+			executable = await interaction.inputValue(`Executable${candidate.executables?.length ? ` (${candidate.executables.join(', ')})` : ''}`);
+		}
+		if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(executable || '')) throw new Error('Invalid executable');
+		const sensitive = new Set();
+		/** @param {import('./domain/types.js').PackageCandidate['runtimeArgs']} items */
+		async function expand(items) {
+			const result = [];
+			for (const item of items) {
+				if (typeof item === 'string') { result.push(item); continue; }
+				result.push(await resolveValue(item.label, item.descriptor, interaction, request.yes));
+			}
+			return result;
+		}
+		const expanded = [...(pkg.registryType === 'npm' ? ['-y'] : []), ...await expand(pkg.runtimeArgs), ...(pkg.registryType === 'npm' ? ['--package', pkg.spec, executable] : ['--from', pkg.spec, executable]), ...await expand(pkg.packageArgs)];
+		const args = expanded.map((x, i) => { if (typeof x === 'string') return x; if (x.secret) sensitive.add(i); return x.value; });
+		candidate = { ...candidate, sensitiveArgs: [...sensitive], server: { ...candidate.server, args } };
+	}
+	if (candidate.server.type === 'stdio') {
+		candidate = { ...candidate, server: { ...candidate.server, args: [...candidate.server.args, ...(request.command ? [] : request.args)], env: { ...candidate.server.env, ...request.env } } };
+		if (candidate.server.type !== 'stdio') throw new Error('Invalid stdio server');
+		const env = candidate.server.env;
+		for (const input of candidate.pendingEnv || []) if (!Object.hasOwn(env, input.name)) Object.defineProperty(env, input.name, { value: (await resolveValue(input.name, asSecret(input), interaction, request.yes)).value, writable: true, enumerable: true, configurable: true });
+		for (const key of candidate.requiredEnv || []) if (!Object.hasOwn(env, key)) {
+			if (request.yes || !interaction.isInteractive() || !interaction.inputSecret) throw new Error(`Missing required environment variable: ${key}`);
+			const value = await interaction.inputSecret(`Environment ${key}`); if (!value) throw new Error(`Missing required environment variable: ${key}`); Object.defineProperty(env, key, { value, writable: true, enumerable: true, configurable: true });
+		}
+	}
+	else {
+	for (const input of candidate.pendingHeaders || []) if (!Object.hasOwn(candidate.server.headers, input.name)) {
+		Object.defineProperty(candidate.server.headers, input.name, { value: (await resolveValue(input.name, asSecret(input), interaction, request.yes)).value, writable: true, enumerable: true, configurable: true });
+	}
+	for (const key of candidate.requiredHeaders || []) if (!Object.hasOwn(candidate.server.headers, key)) {
+		if (request.yes || !interaction.isInteractive() || !interaction.inputSecret) throw new Error(`Missing required header: ${key}`);
+		const value = await interaction.inputSecret(`Header ${key}`); if (!value) throw new Error(`Missing required header: ${key}`); Object.defineProperty(candidate.server.headers, key, { value, writable: true, enumerable: true, configurable: true });
+	}
+	}
+	const launch = candidate.server.type === 'stdio' ? candidate.server.command : null;
+	if (launch && !await runtime.hasExecutable(launch)) throw new Error(`Missing launch runtime: ${launch}`);
+	for (const executable of candidate.requires) if (!await runtime.hasExecutable(executable)) interaction.report(`Missing prerequisite: ${executable}`);
+	let selected = request.agents;
+	if (!selected.length) {
+		const detected = (await runtime.detectAgents(request.scope)).filter(x => supported.includes(x));
+		if (request.yes) selected = detected;
+		else if (interaction.isInteractive()) selected = await interaction.chooseAgents(supported, detected) || [];
+		if (!selected.length) throw new Error('No agents selected');
+	}
+	const summary = candidate.server.type === 'stdio' ? `${candidate.server.command} ${candidate.server.args.map((arg, i) => candidate.sensitiveArgs?.includes(i) ? '[redacted]' : arg).join(' ')}; environment keys: ${Object.keys(candidate.server.env).join(', ')}` : `${candidate.server.type} ${new URL(candidate.server.url).origin}${new URL(candidate.server.url).pathname}; header keys: ${Object.keys(candidate.server.headers).join(', ')}`;
+	interaction.report(`Server: ${candidate.name}; source: ${candidate.source}; evidence: ${candidate.evidence.join(', ')}; ${summary}; agents: ${selected.join(', ')}; scope: ${request.scope}`);
+	if (!request.yes && (!interaction.isInteractive() || !await interaction.confirmPreview(candidate, selected, request.scope))) throw new Error('Cancelled or confirmation required');
+	/** @type {import('./domain/types.js').TargetResult[]} */
+	const targets = [];
+	for (const agent of [...new Set(selected)]) {
+		try {
+			const existing = await config.inspect(agent, request.scope, candidate.name, candidate.server);
+			if (existing.kind === 'identical') { targets.push({ agent, status: 'unchanged' }); continue; }
+			if (existing.kind === 'conflict' && !request.overwrite && (request.yes || !interaction.isInteractive() || !await interaction.confirmOverwrite(agent, candidate.name))) { targets.push({ agent, status: 'skipped', message: 'Existing entry differs' }); continue; }
+			await config.write(agent, request.scope, candidate.name, candidate.server);
+			targets.push({ agent, status: 'written' });
+		} catch { targets.push({ agent, status: 'failed', message: 'Unable to safely update configuration' }); }
+	}
+	return { targets, success: targets.every(x => x.status === 'written' || x.status === 'unchanged') };
+}

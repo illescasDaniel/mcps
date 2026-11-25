@@ -1,0 +1,98 @@
+/** Supported client adapters. */
+export type Agent = 'codex' | 'claude-code' | 'opencode' | 'cursor' | 'gemini-cli';
+export type Scope = 'project' | 'global';
+
+export interface Repository {
+	owner: string;
+	name: string;
+	url: string;
+}
+
+export interface StdioServer {
+	type: 'stdio';
+	command: string;
+	args: string[];
+	env: Record<string, string>;
+}
+
+export interface RemoteServer {
+	type: 'http' | 'sse';
+	url: string;
+	headers: Record<string, string>;
+}
+
+export type Server = StdioServer | RemoteServer;
+
+/** Repository-owned extension; not an official MCP Registry format. */
+export interface GoManifestV1 {
+	version: 1;
+	go: { package: string; version: string; requires: string[] };
+}
+
+export interface Candidate {
+	name: string;
+	server: Server;
+	source: string;
+	evidence: string[];
+	requires: string[];
+	requiredEnv?: string[];
+	requiredHeaders?: string[];
+	pendingEnv?: NamedInputDescriptor[];
+	pendingHeaders?: NamedInputDescriptor[];
+	sensitiveArgs?: number[];
+	executables?: string[];
+	package?: PackageCandidate;
+	/** Inferred candidates require confirmation even when unique. */
+	authoritative: boolean;
+	pinned: boolean;
+}
+
+export interface InputDescriptor {
+	name?: string;
+	value?: string;
+	default?: string;
+	isSecret?: boolean;
+	isRequired?: boolean;
+	choices?: string[];
+	format?: 'string' | 'number' | 'boolean' | 'filepath';
+	variables?: Record<string, InputDescriptor>;
+}
+
+export interface NamedInputDescriptor extends InputDescriptor { name: string }
+
+export interface PackageCandidate {
+	registryType: 'npm' | 'pypi';
+	identifier: string;
+	version?: string;
+	spec: string;
+	runtimeArgs: (string | { label: string; descriptor: InputDescriptor })[];
+	packageArgs: (string | { label: string; descriptor: InputDescriptor })[];
+}
+
+export interface InstallRequest {
+	source: string;
+	agents: Agent[];
+	scope: Scope;
+	name?: string;
+	command?: string;
+	args: string[];
+	env: Record<string, string>;
+	yes: boolean;
+	overwrite: boolean;
+}
+
+export type ExistingEntry =
+	| { kind: 'absent' }
+	| { kind: 'identical' }
+	| { kind: 'conflict'; server: Server };
+
+export interface TargetResult {
+	agent: Agent;
+	status: 'written' | 'unchanged' | 'failed' | 'skipped';
+	message?: string;
+}
+
+export interface InstallResult {
+	targets: TargetResult[];
+	success: boolean;
+}
