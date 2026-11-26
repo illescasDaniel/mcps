@@ -33,3 +33,4 @@ Additional decisions confirmed during compatibility testing:
 24. **Documentation consistency:** Describe trust tiers, ref pinning, endpoint restrictions, environment overrides, symlink refusal and secret storage together with their current behavior.
 
 - Reject symlinks in project configuration paths, including all OpenCode candidate paths, and reject symlinked global configuration files. This conservative OpenCode check also rejects unused candidate links.
+- Environment policy rejects additional home, temporary directory, certificate, package manager, and Node runtime control variables unless explicitly allowed; names must be ASCII identifiers.

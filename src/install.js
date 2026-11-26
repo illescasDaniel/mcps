@@ -127,8 +127,8 @@ export async function install(request, ports) {
 		candidate = { ...candidate, sensitiveArgs: [...sensitive], server: { ...candidate.server, args } };
 	}
 	if (candidate.server.type === 'stdio') {
-		const dangerous = key => /^(?:NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|npm_config_.*|LD_.*|DYLD_.*|PATH|PYTHON.*|UV_.*|PIP_.*|GO.*|BASH_ENV|ENV|.*_PROXY|SSL_CERT.*|GIT_.*)$/i.test(key);
-		for (const key of [...Object.keys(candidate.server.env), ...Object.keys(request.env), ...(candidate.pendingEnv || []).map(x => x.name), ...(candidate.requiredEnv || [])]) if (dangerous(key) && !(request.allowEnv || []).includes(key)) throw new Error(`Dangerous environment variable ${key}; use --allow-env ${key} to permit it`);
+		const dangerous = key => /^(?:HOME|XDG_.*|USERPROFILE|APPDATA|LOCALAPPDATA|TMPDIR|TEMP|TMP|NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|NODE_REPL.*|COREPACK_.*|NPM_.*|YARN_.*|LD_.*|DYLD_.*|PATH|PYTHON.*|UV_.*|PIP_.*|GO.*|BASH_ENV|ENV|.*_PROXY|SSL_CERT.*|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|GIT_.*)$/i.test(key.normalize('NFKC'));
+		for (const key of [...Object.keys(candidate.server.env), ...Object.keys(request.env), ...(candidate.pendingEnv || []).map(x => x.name), ...(candidate.requiredEnv || [])]) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error(`Invalid environment key: ${key}`); else if (dangerous(key) && !(request.allowEnv || []).includes(key)) throw new Error(`Dangerous environment variable ${key}; use --allow-env ${key} to permit it`);
 		candidate.sensitiveEnv = [];
 		candidate = { ...candidate, server: { ...candidate.server, args: [...candidate.server.args, ...(request.command ? [] : request.args)], env: { ...candidate.server.env, ...request.env } } };
 		if (candidate.server.type !== 'stdio') throw new Error('Invalid stdio server');

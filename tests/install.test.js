@@ -149,3 +149,10 @@ test('shows the endpoint before requesting a secret and marks the write', async 
 test('explicit command requires a name when a source is supplied', async () => {
 	await assert.rejects(install({ ...request, command: 'sh' }, fixture()), /--name.*ignored/);
 });
+
+test('additional sensitive environment names are rejected case insensitively', async () => {
+	for (const key of ['home', 'XdG_CONFIG_HOME', 'UserProfile', 'appdata', 'LOCALAPPDATA', 'tmpdir', 'TEMP', 'tmp', 'node_tls_reject_unauthorized', 'ssl_cert_file', 'requests_ca_bundle', 'curl_ca_bundle', 'node_repl_history', 'corepack_home', 'Npm_config_registry', 'YARN_CACHE_FOLDER', 'uv_cache_dir', 'pip_index_url']) {
+		await assert.rejects(install({ ...request, env: { [key]: 'value' } }, fixture()), /Dangerous environment/);
+	}
+	await assert.doesNotReject(install({ ...request, env: { NODE_ENV: 'production' } }, fixture()));
+});
