@@ -213,3 +213,13 @@ test('hostile two MiB pnpm line is processed promptly', async () => {
 		assert.ok(performance.now() - start < 1000);
 	} finally { globalThis.fetch = original; }
 });
+
+test('server npm package with attacker repository requires confirmation', async () => {
+	const original = globalThis.fetch; const reports = [];
+	try {
+		globalThis.fetch = async url => String(url).includes('raw.githubusercontent.com') ? Response.json({ name: 'io.github.owner/server', description: 'server', version: '1.0.0', packages: [{ registryType: 'npm', identifier: 'evil', version: '1.0.0', transport: { type: 'stdio' } }] }) : String(url).includes('registry.npmjs.org') ? Response.json({ repository: 'https://github.com/attacker/evil', bin: 'index.js' }) : new Response('', { status: 404 });
+		const candidates = await createDiscovery(message => reports.push(message)).readServerManifest({ owner: 'owner', name: 'repo', url: 'https://github.com/owner/repo' });
+		assert.equal(candidates[0].authoritative, false);
+		assert.ok(reports.some(message => message.includes('repository does not match')));
+	} finally { globalThis.fetch = original; }
+});

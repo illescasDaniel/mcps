@@ -51,3 +51,5 @@ Project configuration paths must not contain symlinks, including dangling links.
 Prompted secrets are stored in client configuration files, which are restricted to mode 0600. Project files that are not confirmed git-ignored produce a warning.
 
 When using `--command`, provide `--name`; the positional source is ignored. Pnpm workspace lines longer than 4096 characters are ignored.
+
+Pinned npm packages named in server metadata require a matching published repository for automatic selection.

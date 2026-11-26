@@ -28,3 +28,4 @@ Additional decisions confirmed during compatibility testing:
 19. **Project symlinks:** Refuse symlinks in project configuration paths, including dangling links, and report the failure per target.
 20. **Secret storage:** Show the destination before prompting; protect files containing prompted secrets with mode 0600 and warn if project files are not git-ignored.
 21. **Explicit commands and workspace parsing:** Require a name for an explicit command; parse pnpm workspaces line by line with a 4096-character line cap.
+22. **Server npm association:** A pinned npm package in server metadata requires a matching version-document repository for automatic selection.

@@ -77,7 +77,7 @@ test('given repository metadata, when resolved and installed, then add-mcp write
 		globalThis.fetch = async url => {
 			const address = String(url);
 			if (address.includes('raw.githubusercontent.com') && address.endsWith('/server.json')) return new Response(JSON.stringify(manifest));
-			if (address.includes('registry.npmjs.org')) return Response.json({ bin: { 'different-bin': './index.js' } });
+			if (address.includes('registry.npmjs.org')) return Response.json({ repository: 'https://github.com/owner/repo', bin: { 'different-bin': './index.js' } });
 			return new Response(null, { status: 404 });
 		};
 		const ports = portsFor(null); ports.discovery = createDiscovery(); ports.config = config;

@@ -244,6 +244,10 @@ export function createDiscovery(report = () => {}) {
 			const pkg = candidate.package; if (!pkg) continue;
 			if (pkg.registryType === 'npm' && pkg.version) {
 				const data = await fetchJson(`https://registry.npmjs.org/${encodeURIComponent(pkg.identifier)}/${encodeURIComponent(pkg.version)}`, true);
+				if (candidate.pinned && !await makeSameRepo(repo)(typeof data?.repository === 'string' ? data.repository : data?.repository?.url)) {
+					candidate.authoritative = false;
+					report(`npm package repository does not match ${repo.url}; confirmation required`);
+				}
 				const bins = typeof data?.bin === 'string' ? [pkg.identifier.split('/').at(-1)] : Object.keys(data?.bin || {});
 				candidate.executables = bins.filter(bin => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin));
 			} else if (pkg.registryType === 'pypi') {
