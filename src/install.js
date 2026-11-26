@@ -37,6 +37,7 @@ export async function install(request, ports) {
 	/** @type {import('./domain/types.js').Candidate} */
 	let candidate;
 	if (request.command) {
+		if (!request.name) throw new Error('--command with a source requires --name; source is ignored');
 		candidate = { name: request.name || 'server', source: 'explicit command', evidence: [], requires: [], authoritative: true, pinned: true, server: { type: 'stdio', command: request.command, args: request.args, env: request.env } };
 	} else {
 		const source = await discovery.resolve(request.source);

@@ -203,3 +203,13 @@ test('remote sources reject insecure and deceptive hosts', () => {
 	for (const url of ['http://localhost/mcp', 'http://127.0.0.1/mcp', 'http://[::1]/mcp', 'https://example.com/mcp']) assert.ok(repository(url).endpoint);
 	assert.throws(() => serverCandidates({ name: 'io.github.owner/server', description: 'Test', version: '1.0.0', remotes: [{ type: 'sse', url: 'http://evil.example/mcp' }] }, 'server.json'), /HTTPS/);
 });
+
+test('hostile two MiB pnpm line is processed promptly', async () => {
+	const original = globalThis.fetch;
+	try {
+		globalThis.fetch = async url => String(url).endsWith('/pnpm-workspace.yaml') ? new Response('- ' + ' '.repeat(2 * 1024 * 1024 - 2)) : new Response('', { status: 404 });
+		const start = performance.now();
+		await createDiscovery().findPackageCandidates({ owner: 'owner', name: 'repo', url: 'https://github.com/owner/repo' });
+		assert.ok(performance.now() - start < 1000);
+	} finally { globalThis.fetch = original; }
+});

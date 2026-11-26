@@ -49,3 +49,5 @@ Remote endpoints require HTTPS, except HTTP on localhost, 127.0.0.1 or [::1]. Wi
 Project configuration paths must not contain symlinks, including dangling links.
 
 Prompted secrets are stored in client configuration files, which are restricted to mode 0600. Project files that are not confirmed git-ignored produce a warning.
+
+When using `--command`, provide `--name`; the positional source is ignored. Pnpm workspace lines longer than 4096 characters are ignored.

@@ -360,7 +360,7 @@ export function createDiscovery(report = () => {}) {
 				let patterns = Array.isArray(pkg?.workspaces) ? pkg.workspaces : (Array.isArray(pkg?.workspaces?.packages) ? pkg.workspaces.packages : []);
 				if (!patterns.length && nodeFile) {
 					const pnpmWorkspace = await file(repo, 'pnpm-workspace.yaml');
-					if (pnpmWorkspace) patterns = [...pnpmWorkspace.matchAll(/^\s*-\s*['"]?([^'"#\r\n]+?)['"]?\s*$/gm)].map(m => m[1].trim());
+					if (pnpmWorkspace) patterns = pnpmWorkspace.split('\n').filter(line => line.length <= 4096).map(line => line.trim()).filter(line => line.startsWith('- ')).map(line => line.slice(2).trim().replace(/^['"]|['"]$/g, '')).filter(line => line && !/[#'"]/.test(line));
 				}
 				const parents = [...new Set(patterns.filter(p => typeof p === 'string' && p.endsWith('/*')).map(p => p.slice(0, -2).replace(/^\.\//, '').replace(/\/+$/, '')).filter(p => p && !p.split('/').some(s => !s || s === '.' || s === '..' || s.includes('*'))))].slice(0, 5);
 				/** @type {string[]} */

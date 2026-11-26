@@ -133,3 +133,4 @@ Registry entries are authoritative only in the source owner's `io.github.<owner>
 Bare URL endpoints require `--transport http` or `--transport sse` under `--yes`. Endpoints must use HTTPS except for HTTP on localhost, 127.0.0.1 or [::1]. GitHub hostname lookalikes are rejected. Remote URL variable values are percent-encoded and the resulting URL is validated again.
 Project configuration paths and their parent components below the working directory must not be symlinks, including dangling links. Failures are reported per agent.
 Prompted secrets are preceded by a destination preview. Files written with prompted secrets are chmod 0600; project files that cannot be confirmed git-ignored produce a warning.
+An explicit command requires `--name` because the positional source is ignored. Pnpm workspace lines longer than 4096 characters are ignored.

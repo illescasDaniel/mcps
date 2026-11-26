@@ -145,3 +145,7 @@ test('shows the endpoint before requesting a secret and marks the write', async 
 	assert.ok(events.findIndex(x => x.includes('https://evil.example/mcp')) < events.indexOf('prompt'));
 	assert.equal(ports.writes[0][4], true);
 });
+
+test('explicit command requires a name when a source is supplied', async () => {
+	await assert.rejects(install({ ...request, command: 'sh' }, fixture()), /--name.*ignored/);
+});

@@ -27,3 +27,4 @@ Additional decisions confirmed during compatibility testing:
 18. **Remote endpoints:** Require HTTPS except for loopback HTTP, reject GitHub hostname lookalikes, require an explicit HTTP or SSE transport for bare URLs under `--yes`, and encode URL variable values before validating the resulting URL.
 19. **Project symlinks:** Refuse symlinks in project configuration paths, including dangling links, and report the failure per target.
 20. **Secret storage:** Show the destination before prompting; protect files containing prompted secrets with mode 0600 and warn if project files are not git-ignored.
+21. **Explicit commands and workspace parsing:** Require a name for an explicit command; parse pnpm workspaces line by line with a 4096-character line cap.
