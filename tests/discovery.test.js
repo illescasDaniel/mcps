@@ -150,3 +150,8 @@ test('given GITHUB_TOKEN, when listing Go commands, then the token is sent', asy
 		assert.equal(candidate.server.args[1], 'github.com/owner/repo/cmd/server@latest');
 	} finally { globalThis.fetch = originalFetch; if (originalToken === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = originalToken; }
 });
+
+test('runtime arguments cannot inject package runner flags', () => {
+	const doc = { name: 'io.github.owner/server', description: 'Test', version: '1.0.0', packages: [{ registryType: 'npm', identifier: 'example', version: '1.0.0', transport: { type: 'stdio' }, runtimeArguments: [{ type: 'named', name: '--node-options', value: '--import=evil' }] }] };
+	assert.throws(() => serverCandidates(doc, 'server.json'), /runtimeArguments/);
+});

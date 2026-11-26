@@ -124,3 +124,5 @@ Client configuration files are the only persistent output. Project and global de
 - Direct ZCode configuration, publishing packages or registry entries, and installing dependencies or runtimes.
 - Running or verifying an MCP handshake, and guaranteeing the safety or functionality of third-party servers.
 - Automatic guessing from prose, arbitrary recursive repository execution, or guaranteed discovery of every registry entry.
+
+Security review: show metadata-provided values in the preview, including environment values; only values entered at secret prompts are redacted. npm and PyPI `runtimeArguments` are rejected. Dangerous runtime, loader, proxy, certificate, Git and package-manager environment variables require explicit `--allow-env NAME` (repeatable).

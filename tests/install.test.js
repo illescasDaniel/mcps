@@ -125,3 +125,12 @@ test('given missing Go prerequisites, when installing, then they are reported wi
 	ports.runtime.hasExecutable = async value => value !== 'gopls'; ports.interaction.report = value => messages.push(value);
 	assert.equal((await install(request, ports)).success, true); assert.ok(messages.some(x => x.includes('gopls')));
 });
+
+test('dangerous environment values require explicit allowance and literals are shown', async () => {
+	const ports = fixture(); const messages = [];
+	ports.interaction.report = message => messages.push(message);
+	ports.discovery.readServerManifest = async () => ({ ...candidate, server: { ...candidate.server, env: { NODE_OPTIONS: '--import=evil', SAFE: 'visible' } } });
+	await assert.rejects(install(request, ports), /NODE_OPTIONS.*--allow-env/);
+	await install({ ...request, allowEnv: ['NODE_OPTIONS'] }, ports);
+	assert.ok(messages.some(message => message.includes('--import=evil') && message.includes('visible')));
+});

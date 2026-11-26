@@ -37,3 +37,5 @@ A Go repository can provide `mcps.json` at its root. This is an mcps-specific fo
 The package path must be within the module in `go.mod`. The version may be a concrete version or `latest`. Add other necessary executable prerequisites to `requires`.
 
 Run `npm test` for the offline tests and `npm run typecheck` to check the core use case and adapters against their TypeScript interfaces. See [the approved specification](specs/mcps/SPEC.md) for intended behavior.
+
+Dangerous environment variables that can change runtime or network behavior are rejected unless explicitly allowed with repeatable `--allow-env NAME`. Review displayed metadata values before installing; only values entered at secret prompts are redacted.

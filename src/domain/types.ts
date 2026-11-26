@@ -43,6 +43,8 @@ export interface Candidate {
 	pendingHeaders?: NamedInputDescriptor[];
 	pendingUrlVariables?: NamedInputDescriptor[];
 	sensitiveArgs?: number[];
+	sensitiveEnv?: string[];
+	sensitiveHeaders?: string[];
 	executables?: string[];
 	package?: PackageCandidate;
 	/** Inferred candidates require confirmation even when unique. */
@@ -83,6 +85,7 @@ export interface InstallRequest {
 	command?: string;
 	args: string[];
 	env: Record<string, string>;
+	allowEnv?: string[];
 	yes: boolean;
 	overwrite: boolean;
 }

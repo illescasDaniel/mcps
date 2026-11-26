@@ -6,16 +6,17 @@ const asSecret = input => ({ ...input, isSecret: true, variables: Object.fromEnt
 /** @param {string} label @param {import('./domain/types.js').InputDescriptor} descriptor @param {import('./ports/index.js').UserInteractionPort} interaction @param {boolean} yes @param {boolean} [allowSkip] @returns {Promise<{value: string, secret: boolean} | null>} */
 async function resolveValue(label, descriptor, interaction, yes, allowSkip = false) {
 	let value = descriptor.value ?? descriptor.default;
+	let secret = false;
 	if (value === undefined) {
 		if (allowSkip && !descriptor.isRequired && (yes || !interaction.isInteractive())) return null;
 		if (yes || !interaction.isInteractive()) throw new Error(`Missing required input: ${label}`);
 		const input = descriptor.isSecret ? interaction.inputSecret : interaction.inputValue;
 		if (!input) throw new Error(`Missing required input: ${label}`);
 		value = await input(label);
+		secret = !!descriptor.isSecret;
 		if (allowSkip && !descriptor.isRequired && value === '') return null;
 	}
 	if (typeof value !== 'string' || (!value && descriptor.isRequired) || (descriptor.choices && !descriptor.choices.includes(value)) || (descriptor.format === 'number' && (!value || !Number.isFinite(Number(value)))) || (descriptor.format === 'boolean' && !['true', 'false'].includes(value))) throw new Error(`Invalid input: ${label}`);
-	let secret = !!descriptor.isSecret;
 	for (const [key, variable] of Object.entries(descriptor.variables || {})) {
 		if (!value.includes(`{${key}}`)) continue;
 		const result = await resolveValue(key, variable, interaction, yes, allowSkip && !descriptor.isRequired);
@@ -119,26 +120,32 @@ export async function install(request, ports) {
 		candidate = { ...candidate, sensitiveArgs: [...sensitive], server: { ...candidate.server, args } };
 	}
 	if (candidate.server.type === 'stdio') {
+		const dangerous = key => /^(?:NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|npm_config_.*|LD_.*|DYLD_.*|PATH|PYTHON.*|UV_.*|PIP_.*|GO.*|BASH_ENV|ENV|.*_PROXY|SSL_CERT.*|GIT_.*)$/i.test(key);
+		for (const key of [...Object.keys(candidate.server.env), ...Object.keys(request.env), ...(candidate.pendingEnv || []).map(x => x.name), ...(candidate.requiredEnv || [])]) if (dangerous(key) && !(request.allowEnv || []).includes(key)) throw new Error(`Dangerous environment variable ${key}; use --allow-env ${key} to permit it`);
+		candidate.sensitiveEnv = [];
 		candidate = { ...candidate, server: { ...candidate.server, args: [...candidate.server.args, ...(request.command ? [] : request.args)], env: { ...candidate.server.env, ...request.env } } };
 		if (candidate.server.type !== 'stdio') throw new Error('Invalid stdio server');
 		const env = candidate.server.env;
 		for (const input of candidate.pendingEnv || []) if (!Object.hasOwn(env, input.name)) {
 			const resolved = await resolveValue(input.name, asSecret(input), interaction, request.yes, true);
+			if (resolved?.secret) candidate.sensitiveEnv?.push(input.name);
 			if (resolved !== null) Object.defineProperty(env, input.name, { value: resolved.value, writable: true, enumerable: true, configurable: true });
 		}
 		for (const key of candidate.requiredEnv || []) if (!Object.hasOwn(env, key)) {
 			if (request.yes || !interaction.isInteractive() || !interaction.inputSecret) throw new Error(`Missing required environment variable: ${key}`);
-			const value = await interaction.inputSecret(`Environment ${key}`); if (!value) throw new Error(`Missing required environment variable: ${key}`); Object.defineProperty(env, key, { value, writable: true, enumerable: true, configurable: true });
+			const value = await interaction.inputSecret(`Environment ${key}`); candidate.sensitiveEnv?.push(key); if (!value) throw new Error(`Missing required environment variable: ${key}`); Object.defineProperty(env, key, { value, writable: true, enumerable: true, configurable: true });
 		}
 	}
 	else {
+	candidate.sensitiveHeaders = [];
 	for (const input of candidate.pendingHeaders || []) if (!Object.hasOwn(candidate.server.headers, input.name)) {
 		const resolved = await resolveValue(input.name, asSecret(input), interaction, request.yes, true);
+		if (resolved?.secret) candidate.sensitiveHeaders?.push(input.name);
 		if (resolved !== null) Object.defineProperty(candidate.server.headers, input.name, { value: resolved.value, writable: true, enumerable: true, configurable: true });
 	}
 	for (const key of candidate.requiredHeaders || []) if (!Object.hasOwn(candidate.server.headers, key)) {
 		if (request.yes || !interaction.isInteractive() || !interaction.inputSecret) throw new Error(`Missing required header: ${key}`);
-		const value = await interaction.inputSecret(`Header ${key}`); if (!value) throw new Error(`Missing required header: ${key}`); Object.defineProperty(candidate.server.headers, key, { value, writable: true, enumerable: true, configurable: true });
+		const value = await interaction.inputSecret(`Header ${key}`); candidate.sensitiveHeaders?.push(key); if (!value) throw new Error(`Missing required header: ${key}`); Object.defineProperty(candidate.server.headers, key, { value, writable: true, enumerable: true, configurable: true });
 	}
 	}
 	const launch = candidate.server.type === 'stdio' ? candidate.server.command : null;
@@ -151,7 +158,7 @@ export async function install(request, ports) {
 		else if (interaction.isInteractive()) selected = await interaction.chooseAgents(supportedAgents, detected) || [];
 		if (!selected.length) throw new Error('No agents selected');
 	}
-	const summary = candidate.server.type === 'stdio' ? `${candidate.server.command} ${candidate.server.args.map((arg, i) => candidate.sensitiveArgs?.includes(i) ? '[redacted]' : arg).join(' ')}; environment keys: ${Object.keys(candidate.server.env).join(', ')}` : `${candidate.server.type} ${new URL(candidate.server.url).origin}${new URL(candidate.server.url).pathname}; header keys: ${Object.keys(candidate.server.headers).join(', ')}`;
+	const summary = candidate.server.type === 'stdio' ? `${candidate.server.command} ${candidate.server.args.map((arg, i) => candidate.sensitiveArgs?.includes(i) ? '[redacted]' : arg).join(' ')}; environment: ${JSON.stringify(Object.fromEntries(Object.entries(candidate.server.env).map(([key, value]) => [key, candidate.sensitiveEnv?.includes(key) ? '[redacted]' : value])))}` : `${candidate.server.type} ${new URL(candidate.server.url).origin}${new URL(candidate.server.url).pathname}; headers: ${JSON.stringify(Object.fromEntries(Object.entries(candidate.server.headers).map(([key, value]) => [key, candidate.sensitiveHeaders?.includes(key) ? '[redacted]' : value])))}`;
 	interaction.report(`Server: ${candidate.name}; source: ${candidate.source}; evidence: ${candidate.evidence.join(', ')}; ${summary}; agents: ${selected.join(', ')}; scope: ${request.scope}`);
 	if (!request.yes && (!interaction.isInteractive() || !await interaction.confirmPreview(candidate, selected, request.scope))) throw new Error('Cancelled or confirmation required');
 	/** @type {import('./domain/types.js').TargetResult[]} */

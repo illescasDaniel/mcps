@@ -179,6 +179,7 @@ export function serverCandidates(raw, source) {
 		if (Object.keys(pkg).some(key => !['registryType', 'identifier', 'version', 'transport', 'runtimeHint', 'runtimeArguments', 'packageArguments', 'environmentVariables', 'registryBaseUrl', 'fileSha256'].includes(key))) throw new Error('Unsupported package metadata field');
 		if (typeof pkg.version === 'string' && !/^[A-Za-z0-9][A-Za-z0-9.+_-]*$/.test(pkg.version)) throw new Error(`Unsupported package version: ${pkg.version}`);
 		if (!(pkg.registryType === 'npm' ? /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(pkg.identifier) : /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(pkg.identifier)) || (pkg.version !== undefined && !/^[A-Za-z0-9][A-Za-z0-9.+_-]*$/.test(pkg.version)) || (pkg.runtimeHint && pkg.runtimeHint !== (pkg.registryType === 'npm' ? 'npx' : 'uvx')) || (pkg.registryBaseUrl && pkg.registryBaseUrl.replace(/\/$/, '') !== (pkg.registryType === 'npm' ? 'https://registry.npmjs.org' : 'https://pypi.org')) || pkg.fileSha256) throw new Error('Unsupported or invalid package metadata');
+		if (pkg.runtimeArguments?.length) throw new Error('runtimeArguments are not supported');
 		const inputs = [];
 		const args = (values = []) => values.map(x => {
 			checkInput(x);
