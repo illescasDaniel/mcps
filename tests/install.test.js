@@ -65,7 +65,8 @@ test('given a secret authorization header, when installing, then the secret is n
 	ports.interaction = { ...ports.interaction, isInteractive: () => true, inputSecret: async () => 'secret-token', report: message => messages.push(message) };
 	await install({ ...request, yes: false }, ports);
 	assert.equal(ports.writes[0][3].headers.Authorization, 'secret-token');
-	assert.ok(messages.every(x => !x.includes('secret-token') && !x.includes('secret=value')));
+	assert.ok(messages.every(x => !x.includes('secret-token')));
+	assert.ok(messages.some(x => x.includes('secret=value')));
 });
 
 test('given existing entries, when installing, then identical entries are skipped and conflicts require permission', async () => {

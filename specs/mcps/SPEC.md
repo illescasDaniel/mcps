@@ -23,7 +23,7 @@ Each network request has a 10-second timeout and a 2 MiB response limit; follow 
 
 ### Trust boundary
 
-All repository, package and registry metadata, CLI arguments, and existing config are untrusted. Validate identifiers, paths, supported URLs, schema, environment keys and argument arrays. Never execute repository code or use a shell for resolution or launch argument construction. Mask environment values and authorization headers in output and errors. Local configuration writes occur only after review or an eligible `--yes`. Installing config allows the chosen client to launch the server later.
+All repository, package and registry metadata, CLI arguments, and existing config are untrusted. Validate identifiers, paths, supported URLs, schema, environment keys and argument arrays. Never execute repository code or use a shell for resolution or launch argument construction. Display metadata values in output; redact only values entered at secret prompts. Local configuration writes occur only after review or an eligible `--yes`. Installing config allows the chosen client to launch the server later.
 
 ### Compatibility & rollout
 
@@ -47,7 +47,7 @@ Go metadata: root `mcps.json` is an optional versioned extension used only for G
 
 Prefer a concrete published version when supplied by metadata; otherwise display the unpinned choice and require interactive confirmation. `--yes` cannot accept an unpinned or uncorroborated inferred candidate; an explicit command, explicit `latest` in Go metadata, or a corroborated pinned package candidate is an intentional choice. Optional environment variables and headers without literal values are skipped in non-interactive mode; required inputs still fail before writes. Remote URL variables declared in metadata are resolved from defaults or interactive input, with secret URL variables rejected and final URLs revalidated before writes. Check required executables are available and report missing prerequisites without installing them. Missing launch runtime blocks writes; missing separately declared prerequisites are clearly reported before confirmation.
 
-Before writing, display source and evidence, server name, command/arguments or endpoint, environment variable names, target agents and scope; never display environment values or authorization headers. An identical existing entry is a no-op. Different existing entries require per-entry approval or `--overwrite`, including with `--yes`. Use add-mcp's structured API rather than constructing shell commands. Unsupported required client fields fail that target visibly. Preserve unrelated configuration and report inability to safely read or update it; never replace a malformed config with an empty one.
+Before writing, display source and evidence, server name, command/arguments or endpoint, environment variable names, target agents and scope; display metadata-provided environment values, headers, and full remote URLs; redact only values entered at secret prompts. An identical existing entry is a no-op. Different existing entries require per-entry approval or `--overwrite`, including with `--yes`. Use add-mcp's structured API rather than constructing shell commands. Unsupported required client fields fail that target visibly. Preserve unrelated configuration and report inability to safely read or update it; never replace a malformed config with an empty one.
 
 ## Data & migration
 
@@ -109,7 +109,7 @@ Client configuration files are the only persistent output. Project and global de
 
 ### Scenario: Secrets and config preservation
 
-**Given** secret environment values or headers and unrelated existing settings **When** the user previews or encounters an error **Then** secret values are not printed and unrelated settings remain unchanged.
+**Given** secret environment values or headers and unrelated existing settings **When** the user previews or encounters an error **Then** values entered at secret prompts are redacted and unrelated settings remain unchanged.
 
 ### Scenario: Version and prerequisites
 

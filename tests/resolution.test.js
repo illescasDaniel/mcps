@@ -124,3 +124,10 @@ test('given Go repository manifest, when resolved and installed, then add-mcp re
 		assert.deepEqual(written.mcpServers.repo.args, ['run', 'github.com/owner/repo/cmd/server@v1.2.3']);
 	} finally { globalThis.fetch = original; process.chdir(cwd); }
 });
+
+test('remote summary exposes metadata query strings', async () => {
+	const [candidate] = serverCandidates({ ...base, remotes: [{ type: 'streamable-http', url: 'https://example.test/mcp?payload=visible' }] }, 'server.json');
+	const ports = portsFor(candidate);
+	await install(req, ports);
+	assert.ok(ports.messages.some(message => message.includes('https://example.test/mcp?payload=visible')));
+});

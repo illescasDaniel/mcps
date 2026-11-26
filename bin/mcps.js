@@ -36,7 +36,7 @@ function describeCandidate(candidate) {
 		return `${candidate.name} (${candidate.source}) — stdio: ${cmd}${pkg}`;
 	}
 	const url = new URL(candidate.server.url);
-	return `${candidate.name} (${candidate.source}) — ${candidate.server.type}: ${url.origin}${url.pathname}`;
+	return `${candidate.name} (${candidate.source}) — ${candidate.server.type}: ${url.href}`;
 }
 
 async function main() {
@@ -57,7 +57,7 @@ async function main() {
 		report: message => console.log(message),
 		chooseCandidate: async candidates => { candidates.forEach((x, i) => console.log(`${i + 1}. ${describeCandidate(x)}`)); const n = Number(await ask('Select candidate number: ')); return candidates[n - 1] || null; },
 		chooseAgents: async (all, detected) => { console.log(`Agents: ${all.join(', ')}; detected: ${detected.join(', ') || 'none'}`); const answer = await ask('Choose agents (comma separated): '); const chosen = answer.split(',').map(x => normalizeAgent(x.trim())).filter(Boolean); if (!chosen.every(isAgent)) throw new Error('Invalid agent'); if (chosen.some(x => !all.includes(x))) throw new Error('Invalid agent'); return chosen; },
-		confirmPreview: async (candidate, agents, scope) => { const server = candidate.server.type === 'stdio' ? { type: 'stdio', command: candidate.server.command, args: candidate.server.args.map((arg, i) => candidate.sensitiveArgs?.includes(i) ? '[redacted]' : arg), environment: Object.fromEntries(Object.entries(candidate.server.env).map(([key, value]) => [key, candidate.sensitiveEnv?.includes(key) ? '[redacted]' : value])) } : { type: candidate.server.type, url: new URL(candidate.server.url).origin + new URL(candidate.server.url).pathname, headers: Object.fromEntries(Object.entries(candidate.server.headers).map(([key, value]) => [key, candidate.sensitiveHeaders?.includes(key) ? '[redacted]' : value])) }; console.log(JSON.stringify({ name: candidate.name, source: candidate.source, evidence: candidate.evidence, server, agents, scope }, null, 2)); return /^y(es)?$/i.test(await ask('Write configuration? [y/N] ')); },
+		confirmPreview: async (candidate, agents, scope) => { const server = candidate.server.type === 'stdio' ? { type: 'stdio', command: candidate.server.command, args: candidate.server.args.map((arg, i) => candidate.sensitiveArgs?.includes(i) ? '[redacted]' : arg), environment: Object.fromEntries(Object.entries(candidate.server.env).map(([key, value]) => [key, candidate.sensitiveEnv?.includes(key) ? '[redacted]' : value])) } : { type: candidate.server.type, url: new URL(candidate.server.url).href, headers: Object.fromEntries(Object.entries(candidate.server.headers).map(([key, value]) => [key, candidate.sensitiveHeaders?.includes(key) ? '[redacted]' : value])) }; console.log(JSON.stringify({ name: candidate.name, source: candidate.source, evidence: candidate.evidence, server, agents, scope }, null, 2)); return /^y(es)?$/i.test(await ask('Write configuration? [y/N] ')); },
 		confirmOverwrite: async (agent, name) => /^y(es)?$/i.test(await ask(`Replace ${name} in ${agent}? [y/N] `))
 		,inputSecret: async label => { if (!rl) throw new Error('Interactive input unavailable'); stdout.write(`${label}: `); muted = true; try { return await rl.question(''); } finally { muted = false; stdout.write('\n'); } },
 		inputValue: async label => ask(`${label}: `)
