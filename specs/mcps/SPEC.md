@@ -126,3 +126,5 @@ Client configuration files are the only persistent output. Project and global de
 - Automatic guessing from prose, arbitrary recursive repository execution, or guaranteed discovery of every registry entry.
 
 Security review: show metadata-provided values in the preview, including environment values; only values entered at secret prompts are redacted. npm and PyPI `runtimeArguments` are rejected. Dangerous runtime, loader, proxy, certificate, Git and package-manager environment variables require explicit `--allow-env NAME` (repeatable).
+
+Exact npm semver and PyPI release versions alone qualify as pinned. Go `latest` requires confirmation, and Go extension modules must belong to the source GitHub repository.

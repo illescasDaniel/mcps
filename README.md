@@ -39,3 +39,5 @@ The package path must be within the module in `go.mod`. The version may be a con
 Run `npm test` for the offline tests and `npm run typecheck` to check the core use case and adapters against their TypeScript interfaces. See [the approved specification](specs/mcps/SPEC.md) for intended behavior.
 
 Dangerous environment variables that can change runtime or network behavior are rejected unless explicitly allowed with repeatable `--allow-env NAME`. Review displayed metadata values before installing; only values entered at secret prompts are redacted.
+
+Automatic selection requires exact npm or PyPI versions; Go `latest` requires confirmation. Go extension modules must belong to the source GitHub repository.

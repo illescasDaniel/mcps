@@ -161,3 +161,14 @@ test('tree paths reject encoded traversal and URL delimiters', () => {
 		assert.throws(() => repository(`https://github.com/modelcontextprotocol/servers/tree/main/${segment}/evil`), /Invalid repository URL/);
 	}
 });
+
+test('mutable versions and foreign Go modules are not trusted', () => {
+	for (const [registryType, version] of [['npm', '1'], ['npm', 'next'], ['pypi', '1foo']]) {
+		const [candidate] = serverCandidates({ name: 'io.github.owner/server', description: 'Test', version: '1.0.0', packages: [{ registryType, identifier: 'pkg', version, transport: { type: 'stdio' } }] }, 'server.json');
+		assert.equal(candidate.pinned, false);
+	}
+	const repo = { owner: 'owner', name: 'repo', url: 'https://github.com/owner/repo' };
+	const manifest = { version: 1, go: { package: 'github.com/owner/repo/cmd/server', version: 'latest', requires: [] } };
+	assert.equal(goCandidate(manifest, 'github.com/owner/repo', repo).pinned, false);
+	assert.throws(() => goCandidate({ ...manifest, go: { ...manifest.go, package: 'evil.example/pkg' } }, 'evil.example/pkg', repo), /source repository/);
+});

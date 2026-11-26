@@ -81,6 +81,8 @@ export function normalizeRepoUrl(url) {
 }
 
 const limit = 2 * 1024 * 1024;
+const npmPin = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const pypiPin = /^\d+(\.\d+)*((a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?$/;
 
 /** @param {string} url @param {boolean} [optional] @param {Record<string, string>} [headers] @returns {Promise<string | null>} */
 export async function fetchText(url, optional = false, headers = {}) {
@@ -158,8 +160,10 @@ export function repository(source) {
 export function goCandidate(manifest, moduleName, repo) {
 	if (!manifest || manifest.version !== 1 || !manifest.go || Object.keys(manifest).sort().join(',') !== 'go,version') throw new Error('Invalid mcps.json');
 	const go = manifest.go;
+	const base = `github.com/${repo.owner || new URL(repo.url).pathname.split('/')[1]}/${repo.name}`;
+	if (!(moduleName === base || moduleName?.startsWith(`${base}/`))) throw new Error('Go module must belong to source repository');
 	if (Object.keys(go).sort().join(',') !== 'package,requires,version' || typeof moduleName !== 'string' || typeof go.package !== 'string' || !(go.package === moduleName || go.package.startsWith(`${moduleName}/`)) || !/^[A-Za-z0-9][A-Za-z0-9._~+\/-]*$/.test(go.package) || go.package.split('/').some(x => !x || x === '..' || x === '.' || x.startsWith('-')) || !(go.version === 'latest' || /^v\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/.test(go.version)) || !Array.isArray(go.requires) || !go.requires.every(x => typeof x === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.+-]*$/.test(x))) throw new Error('Invalid Go metadata');
-	return { name: repo.name, source: 'mcps.json', evidence: [repo.url], requires: go.requires, authoritative: true, pinned: true, server: { type: 'stdio', command: 'go', args: ['run', `${go.package}@${go.version}`], env: {} } };
+	return { name: repo.name, source: 'mcps.json', evidence: [repo.url], requires: go.requires, authoritative: true, pinned: go.version !== 'latest', server: { type: 'stdio', command: 'go', args: ['run', `${go.package}@${go.version}`], env: {} } };
 }
 
 /** @param {any} raw @param {string} source @returns {import('./domain/types.js').Candidate[]} */
@@ -192,7 +196,7 @@ export function serverCandidates(raw, source) {
 		const envInputs = Object.create(null);
 		for (const value of [...sharedEnv, ...(pkg.environmentVariables || []).map(normalizeInput20250709)]) { checkInput(value); if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value.name || '')) throw new Error('Invalid environment metadata'); envInputs[value.name] = value; }
 		for (const value of Object.values(envInputs)) if (typeof value.value === 'string' && !/[{}]/.test(value.value)) env[value.name] = value.value; else { pendingEnv.push(value); if (value.isRequired) requiredEnv.push(value.name); }
-		const pinned = typeof pkg.version === 'string' && !!pkg.version && pkg.version !== 'latest';
+		const pinned = typeof pkg.version === 'string' && (pkg.registryType === 'npm' ? npmPin : pypiPin).test(pkg.version);
 		const spec = pkg.identifier + (pinned ? (pkg.registryType === 'npm' ? '@' : '==') + pkg.version : '');
 		const runtimeArgs = args(pkg.runtimeArguments); const packageArgs = args(pkg.packageArguments);
 		result.push({ name: doc.name.split('/').at(-1), source, evidence: [], requires: [], requiredEnv, pendingEnv, authoritative: true, pinned, package: { registryType: pkg.registryType, identifier: pkg.identifier, version: pkg.version, spec, runtimeArgs, packageArgs }, server: { type: 'stdio', command: pkg.registryType === 'npm' ? 'npx' : 'uvx', args: [], env } });
@@ -267,7 +271,7 @@ export function createDiscovery(report = () => {}) {
 			if (!pkg.private && typeof pkg.name === 'string' && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(pkg.name) && pkg.bin) {
 				const published = await fetchJson(`https://registry.npmjs.org/${encodeURIComponent(pkg.name)}`, true);
 				const latest = published?.['dist-tags']?.latest; const data = published?.versions?.[latest];
-				if (data && /^[0-9][A-Za-z0-9.+_-]*$/.test(latest || '') && await sameRepo(typeof data.repository === 'string' ? data.repository : data.repository?.url)) {
+				if (data && npmPin.test(latest || '') && await sameRepo(typeof data.repository === 'string' ? data.repository : data.repository?.url)) {
 					const bins = typeof data.bin === 'string' ? [pkg.name.split('/').at(-1)] : Object.keys(data.bin || {});
 					const corroborated = bins.length === 1;
 					for (const bin of bins) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) out.push({ name: bin, source: 'npm package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, server: { type: 'stdio', command: 'npx', args: ['-y', '--package', `${pkg.name}@${latest}`, bin], env: {} } });
@@ -281,7 +285,7 @@ export function createDiscovery(report = () => {}) {
 				const urls = Object.values(published?.info?.project_urls || {});
 				let matched = false;
 				for (const url of urls) if (await sameRepo(url)) { matched = true; break; }
-				if (/^[0-9][A-Za-z0-9.+_-]*$/.test(published?.info?.version || '') && matched) {
+				if (pypiPin.test(published?.info?.version || '') && matched) {
 					const scripts = Object.keys(project.scripts);
 					const corroborated = scripts.length === 1;
 					for (const bin of scripts) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) out.push({ name: bin, source: 'PyPI package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, server: { type: 'stdio', command: 'uvx', args: ['--from', `${project.name}==${published.info.version}`, bin], env: {} } });

@@ -21,3 +21,4 @@ Additional decisions confirmed during compatibility testing:
 12. **Clear metadata errors:** Report unsupported-only package types (for example OCI) and placeholder versions by name instead of a generic parse failure.
 13. **Shared metadata:** Inherit top-level `environmentVariables` into package candidates and skip Cargo entries like other unsupported package types. Resolve remote URL variables from declared defaults or interactive input; reject secret URL variables and revalidate the final URL.
 14. **Reviewable values:** Display metadata literals, reject npm/PyPI runtime arguments, and require explicit `--allow-env NAME` for environment variables that can alter execution or network trust. Only values entered at secret prompts are redacted.
+15. **Exact pins:** Only exact npm and PyPI versions qualify as pinned; Go latest requires confirmation and Go modules must belong to the source repository.
