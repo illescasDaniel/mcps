@@ -131,3 +131,4 @@ Exact npm semver and PyPI release versions alone qualify as pinned. Go `latest` 
 Tree URL refs must be verified through the GitHub API as branches or tags. Object IDs and `refs/` names are rejected; non-default refs require interactive confirmation and ref and subpath appear in evidence.
 Registry entries are authoritative only in the source owner's `io.github.<owner>/` namespace, matched case-insensitively; evidence includes the full registry name. Registry errors and truncation block package fallback under `--yes`.
 Bare URL endpoints require `--transport http` or `--transport sse` under `--yes`. Endpoints must use HTTPS except for HTTP on localhost, 127.0.0.1 or [::1]. GitHub hostname lookalikes are rejected. Remote URL variable values are percent-encoded and the resulting URL is validated again.
+Project configuration paths and their parent components below the working directory must not be symlinks, including dangling links. Failures are reported per agent.

@@ -175,7 +175,7 @@ export async function install(request, ports) {
 			if (existing.kind === 'conflict' && !request.overwrite && (request.yes || !interaction.isInteractive() || !await interaction.confirmOverwrite(agent, candidate.name))) { targets.push({ agent, status: 'skipped', message: 'Existing entry differs' }); continue; }
 			await config.write(agent, request.scope, candidate.name, candidate.server);
 			targets.push({ agent, status: 'written' });
-		} catch { targets.push({ agent, status: 'failed', message: 'Unable to safely update configuration' }); }
+		} catch (error) { targets.push({ agent, status: 'failed', message: error instanceof Error ? error.message : 'Unable to safely update configuration' }); }
 	}
 	return { targets, success: targets.every(x => x.status === 'written' || x.status === 'unchanged') };
 }

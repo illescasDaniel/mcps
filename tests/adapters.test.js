@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, symlink, lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -72,4 +72,22 @@ test('given a global config without an agent detection marker, when inspected, t
 		]));`;
 	const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], { cwd: project });
 	assert.deepEqual(JSON.parse(stdout.trim()), ['identical', 'conflict', 'absent']);
+});
+
+
+test('project configuration refuses existing and dangling symlinks', async () => {
+	const cwd = process.cwd(); const dir = await mkdtemp(join(tmpdir(), 'mcps-link-')); process.chdir(dir);
+	try {
+		const server = { type: 'stdio', command: 'node', args: [], env: {} };
+		await writeFile('target', 'untouched');
+		await symlink('target', '.mcp.json');
+		await assert.rejects(config.inspect('claude-code', 'project', 'test', server), /symlink/i);
+		await assert.rejects(config.write('claude-code', 'project', 'test', server), /symlink/i);
+		assert.equal(await readFile('target', 'utf8'), 'untouched');
+		const other = await mkdtemp(join(tmpdir(), 'mcps-dangling-')); process.chdir(other);
+		await symlink('missing', '.mcp.json');
+		await assert.rejects(config.inspect('claude-code', 'project', 'test', server), /symlink/i);
+		await assert.rejects(config.write('claude-code', 'project', 'test', server), /symlink/i);
+		await assert.rejects(lstat('missing'), { code: 'ENOENT' });
+	} finally { process.chdir(cwd); }
 });

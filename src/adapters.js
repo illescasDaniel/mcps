@@ -1,6 +1,6 @@
-import { access, readFile } from 'node:fs/promises';
+import { access, lstat, readFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { agents, detectGlobalAgents, detectProjectAgents, listInstalledServers, upsertServer } from 'add-mcp';
 import TOML from '@iarna/toml';
@@ -26,9 +26,23 @@ export const runtime = {
 	}
 };
 
+/** @param {string} path */
+async function refuseSymlinks(path) {
+	const root = resolve(process.cwd());
+	const rel = relative(root, resolve(path));
+	if (rel.startsWith(`..${sep}`) || rel === '..') throw new Error('Project configuration path escapes cwd');
+	let current = root;
+	for (const part of rel.split(sep).filter(Boolean)) {
+		current = join(current, part);
+		try { if ((await lstat(current)).isSymbolicLink()) throw new Error(`Refusing symlink in project configuration path: ${current}`); }
+		catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue; throw error; }
+	}
+}
+
 /** @satisfies {import('./ports/index.js').ClientConfigPort} */
 export const config = {
 	async inspect(agent, scope, name, server) {
+		if (scope === 'project' && agents[agent].localConfigPath) await refuseSymlinks(join(process.cwd(), agents[agent].localConfigPath));
 		const [entry] = await listInstalledServers({ agents: [agent], global: scope === 'global' });
 		if (!entry || entry.error || !entry.configPath) throw new Error('Cannot read agent configuration');
 		const local = scope === 'project';
@@ -63,6 +77,7 @@ export const config = {
 		return isDeepStrictEqual(existing, expected) ? { kind: 'identical' } : { kind: 'conflict', server };
 	},
 	async write(agent, scope, name, server) {
+		if (scope === 'project' && agents[agent].localConfigPath) await refuseSymlinks(join(process.cwd(), agents[agent].localConfigPath));
 		if (!agents[agent].supportedTransports.includes(server.type)) throw new Error('Unsupported transport');
 		if (['__proto__', 'prototype', 'constructor'].includes(name) || Object.keys(server.type === 'stdio' ? server.env : server.headers).some(key => key === '__proto__')) throw new Error('Unsupported configuration key');
 		const result = upsertServer(agent, name, canonical(server), { local: scope === 'project' });

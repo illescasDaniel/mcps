@@ -45,3 +45,5 @@ Tree URL refs must be verified GitHub branches or tags. Non-default refs require
 Registry entries outside the source owner's `io.github.<owner>/` namespace require interactive confirmation. An incomplete registry search blocks automatic fallback; retry interactively or use `--command`.
 
 Remote endpoints require HTTPS, except HTTP on localhost, 127.0.0.1 or [::1]. With `--yes`, select `--transport http` or `--transport sse` for a bare URL. GitHub hostname lookalikes are rejected. URL variable values are percent-encoded.
+
+Project configuration paths must not contain symlinks, including dangling links.
