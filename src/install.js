@@ -1,3 +1,4 @@
+import { validateRemoteUrl } from './discovery.js';
 import { normalizeAgent, supportedAgents } from './agents.js';
 
 /** @param {import('./domain/types.js').InputDescriptor} input */
@@ -39,7 +40,10 @@ export async function install(request, ports) {
 		candidate = { name: request.name || 'server', source: 'explicit command', evidence: [], requires: [], authoritative: true, pinned: true, server: { type: 'stdio', command: request.command, args: request.args, env: request.env } };
 	} else {
 		const source = await discovery.resolve(request.source);
-		if ('endpoint' in source) candidate = { name: request.name || new URL(source.endpoint).hostname, source: 'explicit endpoint', evidence: [], requires: [], authoritative: true, pinned: true, server: { type: 'http', url: source.endpoint, headers: {} } };
+		if ('endpoint' in source) {
+			if (request.yes && !['http', 'sse'].includes(request.transport || '')) throw new Error('Bare URL with --yes requires --transport http or sse');
+			candidate = { name: request.name || new URL(source.endpoint).hostname, source: 'explicit endpoint', evidence: [], requires: [], authoritative: true, pinned: true, server: { type: request.transport === 'sse' ? 'sse' : 'http', url: validateRemoteUrl(source.endpoint).href, headers: {} } };
+		}
 		else {
 			const manifest = await discovery.readServerManifest(source);
 			/** @type {import('./domain/types.js').Candidate[]} */
@@ -83,11 +87,10 @@ export async function install(request, ports) {
 		for (const input of candidate.pendingUrlVariables) {
 			const resolved = await resolveValue(input.name, input, interaction, request.yes);
 			if (!resolved) throw new Error('Unresolved remote URL variable');
-			url = url.replaceAll(`{${input.name}}`, resolved.value);
+			url = url.replaceAll(`{${input.name}}`, encodeURIComponent(resolved.value));
 		}
 		if (/\{[^{}]+\}/.test(url)) throw new Error('Unresolved remote URL variable');
-		const remote = new URL(url);
-		if (!['http:', 'https:'].includes(remote.protocol) || remote.username || remote.password) throw new Error('Invalid remote URL');
+		const remote = validateRemoteUrl(url);
 		candidate = { ...candidate, server: { ...candidate.server, url: remote.href }, pendingUrlVariables: [] };
 	}
 	if (candidate.package) {

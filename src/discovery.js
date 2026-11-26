@@ -125,6 +125,13 @@ function githubHeaders() {
 	return token ? { authorization: `Bearer ${token}` } : {};
 }
 
+/** @param {string} value */
+export function validateRemoteUrl(value) {
+	const url = new URL(value);
+	if (url.username || url.password || (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) throw new Error('Remote URL must use HTTPS or HTTP on loopback');
+	return url;
+}
+
 export function repository(source) {
 	let ref; let subpath; let owner; let name;
 	const shortMatch = /^([\w.-]+)\/([\w.-]+)$/.exec(source);
@@ -138,7 +145,10 @@ export function repository(source) {
 	else {
 		let url; try { url = new URL(source); } catch { throw new Error('Invalid source'); }
 		if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('Invalid URL');
-		if (url.hostname !== 'github.com') return { endpoint: url.href };
+		if (url.hostname !== 'github.com') {
+			if (/^(?:www\.)?github\.com\.?$/i.test(url.hostname)) throw new Error('Use https://github.com/owner/repo for GitHub repositories');
+			return { endpoint: validateRemoteUrl(url.href).href };
+		}
 		if (url.protocol !== 'https:') throw new Error('GitHub repository URLs must use HTTPS');
 		if (url.search || url.hash) throw new Error('Invalid repository URL');
 		const repoMatch = /^\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.pathname);
@@ -210,7 +220,7 @@ export function serverCandidates(raw, source) {
 		const placeholders = [...remote.url.matchAll(/\{([^{}]+)\}/g)].map(match => match[1]);
 		if (placeholders.some(name => !Object.hasOwn(variables, name)) || Object.values(variables).some(x => x.isSecret)) throw new Error('Unsupported remote URL variables');
 		const pendingUrlVariables = [...new Set(placeholders)].map(name => variables[name]);
-		const probe = new URL(remote.url.replace(/\{[^{}]+\}/g, 'placeholder.invalid')); if (probe.username || probe.password) throw new Error('URL credentials are not supported');
+		validateRemoteUrl(remote.url.replace(/\{[^{}]+\}/g, 'placeholder.invalid'));
 		const headers = Object.create(null); const requiredHeaders = []; const pendingHeaders = [];
 		for (const header of remote.headers || []) { checkInput(header); if (!/^[!#$%&'*+.^_`|~\w-]+$/.test(header.name || '')) throw new Error('Invalid header metadata'); if (typeof header.value === 'string' && !/[{}]/.test(header.value)) headers[header.name] = header.value; else { pendingHeaders.push(header); if (header.isRequired) requiredHeaders.push(header.name); } }
 		result.push({ name: doc.name.split('/').at(-1), source, evidence: [], requires: [], requiredHeaders, pendingHeaders, pendingUrlVariables, authoritative: true, pinned: true, server: { type: remote.type === 'sse' ? 'sse' : 'http', url: remote.url, headers } });

@@ -24,3 +24,4 @@ Additional decisions confirmed during compatibility testing:
 15. **Exact pins:** Only exact npm and PyPI versions qualify as pinned; Go latest requires confirmation and Go modules must belong to the source repository.
 16. **Tree refs:** Verify tree refs as GitHub branches or tags; reject object IDs and refs namespaces, show ref and subpath, and require interactive confirmation for non-default refs.
 17. **Registry trust:** Only the source owner's GitHub namespace is authoritative. Incomplete registry searches block automatic package fallback.
+18. **Remote endpoints:** Require HTTPS except for loopback HTTP, reject GitHub hostname lookalikes, require an explicit HTTP or SSE transport for bare URLs under `--yes`, and encode URL variable values before validating the resulting URL.

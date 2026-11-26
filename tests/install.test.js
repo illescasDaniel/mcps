@@ -116,7 +116,8 @@ test('given ambiguous candidates, when installing, then a selection is required'
 
 test('given an explicit HTTP endpoint, when installing, then it is written without a local runtime', async () => {
 	const ports = fixture(); ports.discovery.resolve = async () => ({ endpoint: 'http://localhost:1234/mcp' });
-	const result = await install({ ...request, name: 'remote' }, ports);
+	await assert.rejects(install({ ...request, name: 'remote' }, ports), /requires --transport/);
+	const result = await install({ ...request, name: 'remote', transport: 'http' }, ports);
 	assert.equal(result.success, true); assert.equal(ports.writes[0][3].url, 'http://localhost:1234/mcp');
 });
 

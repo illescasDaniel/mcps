@@ -197,3 +197,9 @@ test('registry namespace and incomplete searches fail closed', async () => {
 		await assert.rejects(createDiscovery().findRegistryCandidates(repo, true), /Registry search incomplete/);
 	} finally { globalThis.fetch = original; }
 });
+
+test('remote sources reject insecure and deceptive hosts', () => {
+	for (const url of ['http://evil.example/mcp', 'https://www.github.com/a/b', 'https://github.com./a/b']) assert.throws(() => repository(url));
+	for (const url of ['http://localhost/mcp', 'http://127.0.0.1/mcp', 'http://[::1]/mcp', 'https://example.com/mcp']) assert.ok(repository(url).endpoint);
+	assert.throws(() => serverCandidates({ name: 'io.github.owner/server', description: 'Test', version: '1.0.0', remotes: [{ type: 'sse', url: 'http://evil.example/mcp' }] }, 'server.json'), /HTTPS/);
+});
