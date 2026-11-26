@@ -47,3 +47,5 @@ Registry entries outside the source owner's `io.github.<owner>/` namespace requi
 Remote endpoints require HTTPS, except HTTP on localhost, 127.0.0.1 or [::1]. With `--yes`, select `--transport http` or `--transport sse` for a bare URL. GitHub hostname lookalikes are rejected. URL variable values are percent-encoded.
 
 Project configuration paths must not contain symlinks, including dangling links.
+
+Prompted secrets are stored in client configuration files, which are restricted to mode 0600. Project files that are not confirmed git-ignored produce a warning.

@@ -1,4 +1,6 @@
-import { access, lstat, readFile } from 'node:fs/promises';
+import { access, chmod, lstat, readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { constants } from 'node:fs';
 import { delimiter, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -76,11 +78,20 @@ export const config = {
 		const expected = agents[agent].transformConfig(name, canonical(server), { local, configKey: key });
 		return isDeepStrictEqual(existing, expected) ? { kind: 'identical' } : { kind: 'conflict', server };
 	},
-	async write(agent, scope, name, server) {
+	async write(agent, scope, name, server, secret = false) {
 		if (scope === 'project' && agents[agent].localConfigPath) await refuseSymlinks(join(process.cwd(), agents[agent].localConfigPath));
 		if (!agents[agent].supportedTransports.includes(server.type)) throw new Error('Unsupported transport');
 		if (['__proto__', 'prototype', 'constructor'].includes(name) || Object.keys(server.type === 'stdio' ? server.env : server.headers).some(key => key === '__proto__')) throw new Error('Unsupported configuration key');
 		const result = upsertServer(agent, name, canonical(server), { local: scope === 'project' });
 		if (!result.success || result.droppedFields?.length) throw new Error('Configuration write failed');
+		if (secret) {
+			const [entry] = await listInstalledServers({ agents: [agent], global: scope === 'global' });
+			if (!entry?.configPath) throw new Error('Cannot locate configuration to protect secrets');
+			await chmod(entry.configPath, 0o600);
+			if (scope === 'project') {
+				try { await promisify(execFile)('git', ['check-ignore', '-q', '--', entry.configPath]); }
+				catch { return `Warning: secret-containing configuration may not be git-ignored: ${entry.configPath}`; }
+			}
+		}
 	}
 };

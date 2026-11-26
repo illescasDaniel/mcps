@@ -82,6 +82,7 @@ export async function install(request, ports) {
 	if (candidate.corroborated) interaction.report('Using corroborated package metadata; no server.json or mcps.json found.');
 	if (request.name) candidate = { ...candidate, name: request.name };
 	if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(candidate.name)) throw new Error('Invalid server name');
+	interaction.report(`Preparing server: ${candidate.name}; source: ${candidate.source}; evidence: ${candidate.evidence.join(', ')}; ${candidate.server.type === 'stdio' ? `${candidate.server.command} ${candidate.server.args.join(' ')}${candidate.package ? ` package: ${candidate.package.spec}` : ''}` : `${candidate.server.type} ${candidate.server.url}`}; scope: ${request.scope}; agents: ${agents.join(', ') || '(to be selected)'}`);
 	if (candidate.server.type !== 'stdio' && candidate.pendingUrlVariables?.length) {
 		let url = candidate.server.url;
 		for (const input of candidate.pendingUrlVariables) {
@@ -173,7 +174,9 @@ export async function install(request, ports) {
 			const existing = await config.inspect(agent, request.scope, candidate.name, candidate.server);
 			if (existing.kind === 'identical') { targets.push({ agent, status: 'unchanged' }); continue; }
 			if (existing.kind === 'conflict' && !request.overwrite && (request.yes || !interaction.isInteractive() || !await interaction.confirmOverwrite(agent, candidate.name))) { targets.push({ agent, status: 'skipped', message: 'Existing entry differs' }); continue; }
-			await config.write(agent, request.scope, candidate.name, candidate.server);
+			const secret = !!(candidate.sensitiveArgs?.length || candidate.sensitiveEnv?.length || candidate.sensitiveHeaders?.length);
+			const warning = await config.write(agent, request.scope, candidate.name, candidate.server, secret);
+			if (typeof warning === 'string') interaction.report(warning);
 			targets.push({ agent, status: 'written' });
 		} catch (error) { targets.push({ agent, status: 'failed', message: error instanceof Error ? error.message : 'Unable to safely update configuration' }); }
 	}

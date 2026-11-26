@@ -28,7 +28,7 @@ export interface RuntimePort {
 /** Implementations preserve unrelated settings and reject unsafe or unsupported writes. */
 export interface ClientConfigPort {
 	inspect(agent: Agent, scope: Scope, name: string, server: Server): Promise<ExistingEntry>;
-	write(agent: Agent, scope: Scope, name: string, server: Server): Promise<void>;
+	write(agent: Agent, scope: Scope, name: string, server: Server, secret?: boolean): Promise<string | void>;
 }
 
 export interface InstallUseCase {

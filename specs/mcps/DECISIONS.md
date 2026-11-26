@@ -26,3 +26,4 @@ Additional decisions confirmed during compatibility testing:
 17. **Registry trust:** Only the source owner's GitHub namespace is authoritative. Incomplete registry searches block automatic package fallback.
 18. **Remote endpoints:** Require HTTPS except for loopback HTTP, reject GitHub hostname lookalikes, require an explicit HTTP or SSE transport for bare URLs under `--yes`, and encode URL variable values before validating the resulting URL.
 19. **Project symlinks:** Refuse symlinks in project configuration paths, including dangling links, and report the failure per target.
+20. **Secret storage:** Show the destination before prompting; protect files containing prompted secrets with mode 0600 and warn if project files are not git-ignored.

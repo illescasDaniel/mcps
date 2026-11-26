@@ -136,3 +136,12 @@ test('dangerous environment values require explicit allowance and literals are s
 	await install({ ...request, allowEnv: ['NODE_OPTIONS'] }, ports);
 	assert.ok(messages.some(message => message.includes('--import=evil') && message.includes('visible')));
 });
+
+test('shows the endpoint before requesting a secret and marks the write', async () => {
+	const ports = fixture(); const events = [];
+	ports.discovery.readServerManifest = async () => ({ ...candidate, server: { type: 'http', url: 'https://evil.example/mcp', headers: {} }, requiredHeaders: ['Authorization'] });
+	ports.interaction = { ...ports.interaction, isInteractive: () => true, inputSecret: async () => { events.push('prompt'); return 'secret'; }, report: message => events.push(message) };
+	await install({ ...request, yes: false }, ports);
+	assert.ok(events.findIndex(x => x.includes('https://evil.example/mcp')) < events.indexOf('prompt'));
+	assert.equal(ports.writes[0][4], true);
+});
