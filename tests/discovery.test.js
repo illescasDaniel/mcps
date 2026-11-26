@@ -223,3 +223,18 @@ test('server npm package with attacker repository requires confirmation', async 
 		assert.ok(reports.some(message => message.includes('repository does not match')));
 	} finally { globalThis.fetch = original; }
 });
+
+test('verified moving branch is fetched using its original commit', async () => {
+	const original = globalThis.fetch; const sha = 'a'.repeat(40); const urls = [];
+	try {
+		globalThis.fetch = async url => {
+			const address = String(url); urls.push(address);
+			if (address.includes('/branches/')) return Response.json({ commit: { sha } });
+			if (address === 'https://api.github.com/repos/owner/repo') return Response.json({ default_branch: 'main' });
+			return new Response('', { status: 404 });
+		};
+		const discovery = createDiscovery(); const repo = await discovery.resolve('https://github.com/owner/repo/tree/main/sub');
+		await discovery.readServerManifest(repo);
+		assert.ok(urls.some(url => url.includes(`/${sha}/sub/server.json`)));
+	} finally { globalThis.fetch = original; }
+});

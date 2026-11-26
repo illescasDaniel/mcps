@@ -52,7 +52,7 @@ export async function install(request, ports) {
 			if (!candidates.length) candidates = await discovery.findRegistryCandidates(source, request.yes);
 			if (!candidates.length) candidates = await discovery.findPackageCandidates(source);
 			if (source.ref && source.nonDefaultRef && request.yes) throw new Error('Non-default ref requires interactive confirmation or --command');
-			if (source.ref) for (const item of candidates) item.evidence.push(`ref: ${source.ref}; subpath: ${source.subpath || '/'}`);
+			if (source.ref) for (const item of candidates) item.evidence.push(`ref: ${source.ref}@${source.sha?.slice(0, 12) || 'unknown'}; subpath: ${source.subpath || '/'}`);
 			if (!candidates.length) {
 				if (request.yes || !interaction.isInteractive() || !interaction.inputValue) throw new Error('No server candidate found; provide --command');
 				const command = await interaction.inputValue('Server executable');

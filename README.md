@@ -53,3 +53,5 @@ Prompted secrets are stored in client configuration files, which are restricted 
 When using `--command`, provide `--name`; the positional source is ignored. Pnpm workspace lines longer than 4096 characters are ignored.
 
 Pinned npm packages named in server metadata require a matching published repository for automatic selection.
+
+Verified tree references are resolved to a commit before repository files are read; the preview shows the ref and short commit ID.

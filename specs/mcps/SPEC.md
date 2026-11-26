@@ -135,3 +135,4 @@ Project configuration paths and their parent components below the working direct
 Prompted secrets are preceded by a destination preview. Files written with prompted secrets are chmod 0600; project files that cannot be confirmed git-ignored produce a warning.
 An explicit command requires `--name` because the positional source is ignored. Pnpm workspace lines longer than 4096 characters are ignored.
 Pinned npm packages named by server metadata are interactive-only if the published version document lacks a matching repository.
+Verified tree refs resolve to a commit SHA before raw file reads; evidence includes the human ref and short SHA.

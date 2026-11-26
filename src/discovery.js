@@ -234,7 +234,7 @@ export function createDiscovery(report = () => {}) {
 	async function file(repo, path, subpath = repo.subpath) {
 		const target = subpath ? `${subpath}/${path}` : path;
 		const prefix = `/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/`;
-		const url = new URL(`https://raw.githubusercontent.com${prefix}${encodeURIComponent(repo.ref || 'HEAD')}/${target.split('/').map(encodeURIComponent).join('/')}`);
+		const url = new URL(`https://raw.githubusercontent.com${prefix}${encodeURIComponent(repo.sha || repo.ref || 'HEAD')}/${target.split('/').map(encodeURIComponent).join('/')}`);
 		if (!url.pathname.startsWith(prefix)) throw new Error('Invalid repository path');
 		return fetchText(url.href, true);
 	}
@@ -318,9 +318,15 @@ export function createDiscovery(report = () => {}) {
 				const branch = await fetchJson(`${base}/branches/${encodeURIComponent(repo.ref)}`, true, githubHeaders());
 				const tag = branch ? null : await fetchJson(`${base}/git/ref/tags/${encodeURIComponent(repo.ref)}`, true, githubHeaders());
 				if (!branch && !tag) throw new Error('Branch or tag does not exist');
+				let object = branch ? { type: 'commit', sha: branch.commit?.sha } : tag.object;
+				for (let depth = 0; object?.type === 'tag' && depth < 5; depth++) {
+					if (!/^[0-9a-f]{40}$/i.test(object.sha || '')) throw new Error('Invalid tag object');
+					object = (await fetchJson(`${base}/git/tags/${object.sha}`, false, githubHeaders())).object;
+				}
+				if (object?.type !== 'commit' || !/^[0-9a-f]{40}$/i.test(object.sha || '')) throw new Error('Invalid ref commit');
 				const info = await fetchJson(base, false, githubHeaders());
 				if (typeof info?.default_branch !== 'string') throw new Error('Missing default branch');
-				return { ...repo, nonDefaultRef: !branch || repo.ref !== info.default_branch };
+				return { ...repo, sha: object.sha, nonDefaultRef: !branch || repo.ref !== info.default_branch };
 			} catch (error) { throw new Error(`Unable to verify repository ref: ${error instanceof Error ? error.message : 'unknown error'}`); }
 		},
 		readServerManifest: async repo => { const raw = await file(repo, 'server.json'); return raw === null ? null : enrich(serverCandidates(JSON.parse(raw), 'server.json'), repo); },
@@ -371,7 +377,7 @@ export function createDiscovery(report = () => {}) {
 				const subdirs = [];
 				for (const parent of parents) {
 					if (subdirs.length >= 100) break;
-					const entries = await fetchJson(`https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/${parent.split('/').map(encodeURIComponent).join('/')}`, true, githubHeaders());
+					const entries = await fetchJson(`https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/${parent.split('/').map(encodeURIComponent).join('/')}${repo.sha ? `?ref=${repo.sha}` : ''}`, true, githubHeaders());
 					if (Array.isArray(entries)) for (const entry of entries) if (entry.type === 'dir' && /^[A-Za-z0-9][\w.-]*$/.test(entry.name) && subdirs.length < 100) subdirs.push(`${parent}/${entry.name}`);
 				}
 				for (let i = 0; i < subdirs.length; i += 10) {
@@ -387,7 +393,7 @@ export function createDiscovery(report = () => {}) {
 				const moduleName = /^module\s+(\S+)/m.exec(mod)?.[1];
 				const cmdPath = repo.subpath ? `${repo.subpath}/cmd` : 'cmd';
 				const [entries, mainGo] = await Promise.all([
-					fetchJson(`https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/${cmdPath.split('/').map(encodeURIComponent).join('/')}`, true, githubHeaders()),
+					fetchJson(`https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/${cmdPath.split('/').map(encodeURIComponent).join('/')}${repo.sha ? `?ref=${repo.sha}` : ''}`, true, githubHeaders()),
 					file(repo, 'main.go')
 				]);
 				const validModule = moduleName && /^[A-Za-z0-9][A-Za-z0-9._~+\/-]*$/.test(moduleName) && !moduleName.split('/').some(x => x === '..' || x === '.');

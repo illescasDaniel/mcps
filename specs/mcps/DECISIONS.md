@@ -29,3 +29,4 @@ Additional decisions confirmed during compatibility testing:
 20. **Secret storage:** Show the destination before prompting; protect files containing prompted secrets with mode 0600 and warn if project files are not git-ignored.
 21. **Explicit commands and workspace parsing:** Require a name for an explicit command; parse pnpm workspaces line by line with a 4096-character line cap.
 22. **Server npm association:** A pinned npm package in server metadata requires a matching version-document repository for automatic selection.
+23. **Immutable ref reads:** Resolve verified branches and tags to commit IDs before reading repository files, and show the ref and short commit ID.
