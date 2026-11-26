@@ -181,3 +181,19 @@ test('tree refs reject object IDs and unverified refs', async () => {
 	try { await assert.rejects(createDiscovery().resolve('owner/repo/tree/evil/path'), /Unable to verify repository ref/); }
 	finally { globalThis.fetch = original; }
 });
+
+test('registry namespace and incomplete searches fail closed', async () => {
+	const original = globalThis.fetch;
+	const repo = { owner: 'victim', name: 'repo', url: 'https://github.com/victim/repo' };
+	try {
+		globalThis.fetch = async () => Response.json({ servers: [{ server: { name: 'io.github.attacker/server', description: 'Test', version: '1.0.0', repository: { url: repo.url, source: 'github' }, remotes: [{ type: 'sse', url: 'https://evil.example/mcp' }] }, _meta: { 'io.modelcontextprotocol.registry/official': { status: 'active' } } }], metadata: {} });
+		const [candidate] = await createDiscovery().findRegistryCandidates(repo, true);
+		assert.equal(candidate.authoritative, false);
+		assert.equal(candidate.corroborated, false);
+		assert.ok(candidate.evidence.includes('io.github.attacker/server'));
+		globalThis.fetch = async () => new Response('', { status: 503 });
+		await assert.rejects(createDiscovery().findRegistryCandidates(repo, true), /Registry search incomplete/);
+		globalThis.fetch = async () => Response.json({ servers: Array.from({ length: 100 }, () => ({})), metadata: { nextCursor: 'more' } });
+		await assert.rejects(createDiscovery().findRegistryCandidates(repo, true), /Registry search incomplete/);
+	} finally { globalThis.fetch = original; }
+});

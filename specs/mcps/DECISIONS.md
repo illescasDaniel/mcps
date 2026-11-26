@@ -23,3 +23,4 @@ Additional decisions confirmed during compatibility testing:
 14. **Reviewable values:** Display metadata literals, reject npm/PyPI runtime arguments, and require explicit `--allow-env NAME` for environment variables that can alter execution or network trust. Only values entered at secret prompts are redacted.
 15. **Exact pins:** Only exact npm and PyPI versions qualify as pinned; Go latest requires confirmation and Go modules must belong to the source repository.
 16. **Tree refs:** Verify tree refs as GitHub branches or tags; reject object IDs and refs namespaces, show ref and subpath, and require interactive confirmation for non-default refs.
+17. **Registry trust:** Only the source owner's GitHub namespace is authoritative. Incomplete registry searches block automatic package fallback.

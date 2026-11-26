@@ -230,7 +230,7 @@ export function createDiscovery(report = () => {}) {
 	}
 	async function enrich(candidates, repo, subpath = repo.subpath) {
 		for (const candidate of candidates) {
-			candidate.evidence = [repo.url, candidate.source];
+			candidate.evidence = [repo.url, candidate.source, ...candidate.evidence];
 			const pkg = candidate.package; if (!pkg) continue;
 			if (pkg.registryType === 'npm' && pkg.version) {
 				const data = await fetchJson(`https://registry.npmjs.org/${encodeURIComponent(pkg.identifier)}/${encodeURIComponent(pkg.version)}`, true);
@@ -310,7 +310,7 @@ export function createDiscovery(report = () => {}) {
 			} catch (error) { throw new Error(`Unable to verify repository ref: ${error instanceof Error ? error.message : 'unknown error'}`); }
 		},
 		readServerManifest: async repo => { const raw = await file(repo, 'server.json'); return raw === null ? null : enrich(serverCandidates(JSON.parse(raw), 'server.json'), repo); },
-		findRegistryCandidates: async repo => {
+		findRegistryCandidates: async (repo, strict = false) => {
 			let cursor; let count = 0; const found = [];
 			const expected = normalizeRepoUrl(repo.url);
 			try {
@@ -322,12 +322,20 @@ export function createDiscovery(report = () => {}) {
 						if (++count > 100) throw new Error('Registry search limit reached');
 						const server = item.server;
 						const repoMatches = typeof server?.repository?.url === 'string' && normalizeRepoUrl(server.repository.url) === expected && (!repo.subpath || server.repository.subfolder === repo.subpath);
-						if (repoMatches && item._meta?.['io.modelcontextprotocol.registry/official']?.status === 'active') found.push(...serverCandidates(server, 'MCP registry'));
+						if (repoMatches && item._meta?.['io.modelcontextprotocol.registry/official']?.status === 'active') {
+							const trusted = typeof server.name === 'string' && server.name.toLowerCase().startsWith(`io.github.${repo.owner.toLowerCase()}/`);
+							for (const candidate of serverCandidates(server, 'MCP registry')) {
+								candidate.authoritative = trusted;
+								candidate.corroborated = false;
+								candidate.evidence = [server.name];
+								found.push(candidate);
+							}
+						}
 					}
 					cursor = data.metadata?.nextCursor;
 					if (cursor && count >= 100) throw new Error('Registry search limit reached');
 				} while (cursor);
-			} catch (error) { report(`Registry search unavailable or incomplete: ${error instanceof Error ? error.message : 'unknown error'}`); return []; }
+			} catch (error) { report(`Registry search unavailable or incomplete: ${error instanceof Error ? error.message : 'unknown error'}`); if (strict) throw new Error('Registry search incomplete; rerun interactively or use --command'); return []; }
 			if (!found.length) report('No exact active registry match found');
 			return enrich(found, repo);
 		},

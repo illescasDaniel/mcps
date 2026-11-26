@@ -42,3 +42,4 @@ Dangerous environment variables that can change runtime or network behavior are 
 
 Automatic selection requires exact npm or PyPI versions; Go `latest` requires confirmation. Go extension modules must belong to the source GitHub repository.
 Tree URL refs must be verified GitHub branches or tags. Non-default refs require interactive confirmation; object IDs and `refs/` names are rejected.
+Registry entries outside the source owner's `io.github.<owner>/` namespace require interactive confirmation. An incomplete registry search blocks automatic fallback; retry interactively or use `--command`.

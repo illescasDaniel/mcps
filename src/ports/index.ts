@@ -4,7 +4,7 @@ import type { Agent, Candidate, ExistingEntry, InstallRequest, InstallResult, Re
 export interface DiscoveryPort {
 	resolve(source: string): Promise<Repository | { endpoint: string }>;
 	readServerManifest(repo: Repository): Promise<Candidate | Candidate[] | null>;
-	findRegistryCandidates(repo: Repository): Promise<Candidate[]>;
+	findRegistryCandidates(repo: Repository, strict?: boolean): Promise<Candidate[]>;
 	findPackageCandidates(repo: Repository): Promise<Candidate[]>;
 }
 

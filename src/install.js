@@ -44,7 +44,7 @@ export async function install(request, ports) {
 			const manifest = await discovery.readServerManifest(source);
 			/** @type {import('./domain/types.js').Candidate[]} */
 			let candidates = manifest ? (Array.isArray(manifest) ? manifest : [manifest]) : [];
-			if (!candidates.length) candidates = await discovery.findRegistryCandidates(source);
+			if (!candidates.length) candidates = await discovery.findRegistryCandidates(source, request.yes);
 			if (!candidates.length) candidates = await discovery.findPackageCandidates(source);
 			if (source.ref && source.nonDefaultRef && request.yes) throw new Error('Non-default ref requires interactive confirmation or --command');
 			if (source.ref) for (const item of candidates) item.evidence.push(`ref: ${source.ref}; subpath: ${source.subpath || '/'}`);

@@ -129,3 +129,4 @@ Security review: show metadata-provided values in the preview, including environ
 
 Exact npm semver and PyPI release versions alone qualify as pinned. Go `latest` requires confirmation, and Go extension modules must belong to the source GitHub repository.
 Tree URL refs must be verified through the GitHub API as branches or tags. Object IDs and `refs/` names are rejected; non-default refs require interactive confirmation and ref and subpath appear in evidence.
+Registry entries are authoritative only in the source owner's `io.github.<owner>/` namespace, matched case-insensitively; evidence includes the full registry name. Registry errors and truncation block package fallback under `--yes`.
