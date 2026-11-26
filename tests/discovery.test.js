@@ -155,3 +155,9 @@ test('runtime arguments cannot inject package runner flags', () => {
 	const doc = { name: 'io.github.owner/server', description: 'Test', version: '1.0.0', packages: [{ registryType: 'npm', identifier: 'example', version: '1.0.0', transport: { type: 'stdio' }, runtimeArguments: [{ type: 'named', name: '--node-options', value: '--import=evil' }] }] };
 	assert.throws(() => serverCandidates(doc, 'server.json'), /runtimeArguments/);
 });
+
+test('tree paths reject encoded traversal and URL delimiters', () => {
+	for (const segment of ['%252e%252e', '%5C', '%09', '%3F', '%23']) {
+		assert.throws(() => repository(`https://github.com/modelcontextprotocol/servers/tree/main/${segment}/evil`), /Invalid repository URL/);
+	}
+});

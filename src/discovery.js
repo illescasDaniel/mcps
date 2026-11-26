@@ -150,7 +150,7 @@ export function repository(source) {
 		}
 	}
 	if (['.', '..'].includes(owner) || ['.', '..'].includes(name)) throw new Error('Invalid repository');
-	if (ref && (['.', '..'].includes(ref) || (subpath && subpath.split('/').some(x => !x || x === '.' || x === '..')))) throw new Error('Invalid repository URL');
+	if (ref && [ref, ...(subpath ? subpath.split('/') : [])].some(x => !x || x === '.' || x === '..' || /[%\\?#\u0000-\u001f\u007f-\u009f]/.test(x))) throw new Error('Invalid repository URL');
 	return { owner, name, url: `https://github.com/${owner}/${name}`, ...(ref ? { ref } : {}), ...(subpath ? { subpath } : {}) };
 }
 
@@ -218,7 +218,10 @@ export function serverCandidates(raw, source) {
 export function createDiscovery(report = () => {}) {
 	async function file(repo, path, subpath = repo.subpath) {
 		const target = subpath ? `${subpath}/${path}` : path;
-		return fetchText(`https://raw.githubusercontent.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/${encodeURIComponent(repo.ref || 'HEAD')}/${target}`, true);
+		const prefix = `/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/`;
+		const url = new URL(`https://raw.githubusercontent.com${prefix}${encodeURIComponent(repo.ref || 'HEAD')}/${target.split('/').map(encodeURIComponent).join('/')}`);
+		if (!url.pathname.startsWith(prefix)) throw new Error('Invalid repository path');
+		return fetchText(url.href, true);
 	}
 	async function enrich(candidates, repo, subpath = repo.subpath) {
 		for (const candidate of candidates) {
