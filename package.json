@@ -22,5 +22,29 @@
 	"devDependencies": {
 		"@types/node": "22.20.7",
 		"typescript": "5.9.3"
+	},
+	"description": "Install and remove MCP servers across coding agents",
+	"license": "MIT",
+	"files": [
+		"bin/",
+		"src/",
+		"schemas/",
+		"assets/",
+		"docs/",
+		"specs/",
+		"design/"
+	],
+	"keywords": [
+		"mcp",
+		"model-context-protocol",
+		"cli"
+	],
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/illescasDaniel/mcps.git"
+	},
+	"homepage": "https://github.com/illescasDaniel/mcps#readme",
+	"bugs": {
+		"url": "https://github.com/illescasDaniel/mcps/issues"
 	}
 }

@@ -27,6 +27,7 @@ export interface RuntimePort {
 
 /** Implementations preserve unrelated settings and reject unsafe or unsupported writes. */
 export interface ClientConfigPort {
+	remove?(agent: Agent, scope: Scope, name: string): Promise<boolean>;
 	inspect(agent: Agent, scope: Scope, name: string, server: Server): Promise<ExistingEntry>;
 	write(agent: Agent, scope: Scope, name: string, server: Server, secret?: boolean): Promise<string | void>;
 	/** Restrict an existing configuration file that holds user-typed secrets to its owner. */
@@ -42,4 +43,5 @@ export interface InstallPorts {
 	interaction: UserInteractionPort;
 	runtime: RuntimePort;
 	config: ClientConfigPort;
+	provenance?: (pkg: { registryType: 'npm' | 'pypi'; identifier: string; version: string }, repository: string) => Promise<{ status: string; detail: string }>;
 }

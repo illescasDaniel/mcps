@@ -49,6 +49,7 @@ export interface Candidate {
 	sensitiveHeaders?: string[];
 	executables?: string[];
 	package?: PackageCandidate;
+	provenancePackage?: { registryType: 'npm' | 'pypi'; identifier: string; version: string };
 	/** Inferred candidates require confirmation even when unique. */
 	authoritative: boolean;
 	/** A single published package executable with a matching repository URL and pinned version. */

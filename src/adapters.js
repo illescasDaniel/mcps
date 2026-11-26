@@ -4,9 +4,9 @@ import { promisify } from 'node:util';
 import { constants } from 'node:fs';
 import { delimiter, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { agents, detectGlobalAgents, detectProjectAgents, listInstalledServers, upsertServer } from 'add-mcp';
+import { agents, detectGlobalAgents, detectProjectAgents, listInstalledServers, removeServer, upsertServer } from 'add-mcp';
 import TOML from '@iarna/toml';
-import { parse as parseJsonc } from 'jsonc-parser';
+import { parse as parseJsonc, createScanner, SyntaxKind } from 'jsonc-parser';
 import { supportedAgents } from './agents.js';
 
 /** @param {import('./domain/types.js').Server} server */
@@ -57,8 +57,34 @@ async function guardConfig(agent, scope) {
 	}
 }
 
+/** add-mcp reserializes TOML, so refuse edits that might discard comments. */
+async function guardTomlComments(agent, scope) {
+	if (!['toml', 'json'].includes(agents[agent].format)) return;
+	const [entry] = await listInstalledServers({ agents: [agent], global: scope === 'global' });
+	if (!entry?.configPath) throw new Error('Cannot locate agent configuration');
+	try {
+		const raw = await readFile(entry.configPath, 'utf8');
+		if (agents[agent].format === 'toml' && raw.includes('#')) throw new Error('Cannot safely edit TOML containing #; edit the configuration manually to preserve comments');
+		if (agents[agent].format === 'json') {
+			const scanner = createScanner(raw); let token;
+			while ((token = scanner.scan()) !== SyntaxKind.EOF) if (token === SyntaxKind.LineCommentTrivia || token === SyntaxKind.BlockCommentTrivia) throw new Error('Cannot safely edit JSON with comments; edit the configuration manually to preserve comments');
+		}
+	} catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error; }
+}
+
 /** @satisfies {import('./ports/index.js').ClientConfigPort} */
 export const config = {
+	async remove(agent, scope, name) {
+		if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name) || ['__proto__', 'prototype', 'constructor'].includes(name)) throw new Error('Invalid server name');
+		// Inspect first: add-mcp's readers can otherwise treat malformed config as empty.
+		const existing = await config.inspect(agent, scope, name, { type: 'stdio', command: '', args: [], env: {} });
+		if (existing.kind === 'absent') return false;
+		await guardConfig(agent, scope);
+		await guardTomlComments(agent, scope);
+		const result = removeServer(agent, name, { local: scope === 'project' });
+		if (!result.success) throw new Error(result.error || 'Configuration removal failed');
+		return result.removed;
+	},
 	async inspect(agent, scope, name, server) {
 		await guardConfig(agent, scope);
 		const [entry] = await listInstalledServers({ agents: [agent], global: scope === 'global' });
@@ -106,6 +132,7 @@ export const config = {
 	},
 	async write(agent, scope, name, server, secret = false) {
 		await guardConfig(agent, scope);
+		await guardTomlComments(agent, scope);
 		if (!agents[agent].supportedTransports.includes(server.type)) throw new Error('Unsupported transport');
 		if (['__proto__', 'prototype', 'constructor'].includes(name) || Object.keys(server.type === 'stdio' ? server.env : server.headers).some(key => key === '__proto__')) throw new Error('Unsupported configuration key');
 		let path = null;

@@ -48,6 +48,9 @@ function normalizeServerDoc(doc) {
 	if (doc.$schema && !supportedSchemas.has(doc.$schema)) throw new Error('Invalid or unsupported server.json schema');
 	const isPre20251211 = !!doc.$schema && doc.$schema !== 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json';
 	const copy = { ...doc };
+	// Descriptions are display-only; tolerate publishers exceeding the Registry's
+	// 100-character limit without weakening validation of executable metadata.
+	if (typeof copy.description === 'string' && copy.description.length > 100) copy.description = copy.description.slice(0, 100);
 	if (isPre20251211 && typeof copy.status === 'string' && ['active', 'deprecated', 'deleted'].includes(copy.status)) delete copy.status;
 	if (isPre20251211 && Array.isArray(copy.environment_variables)) { copy.environmentVariables = copy.environment_variables.map(normalizeInput20250709); delete copy.environment_variables; }
 	if (doc.$schema === legacySchema20250709) {
@@ -290,7 +293,7 @@ export function createDiscovery(report = () => {}) {
 				if (data && npmPin.test(latest || '') && await sameRepo(typeof data.repository === 'string' ? data.repository : data.repository?.url)) {
 					const bins = typeof data.bin === 'string' ? [pkg.name.split('/').at(-1)] : Object.keys(data.bin || {});
 					const corroborated = bins.length === 1;
-					for (const bin of bins) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) out.push({ name: bin, source: 'npm package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, server: { type: 'stdio', command: 'npx', args: ['-y', '--package', `${pkg.name}@${latest}`, bin], env: {} } });
+					for (const bin of bins) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) out.push({ name: bin, source: 'npm package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, provenancePackage: { registryType: 'npm', identifier: pkg.name, version: latest }, server: { type: 'stdio', command: 'npx', args: ['-y', '--package', `${pkg.name}@${latest}`, bin], env: {} } });
 				} else report('npm package missing or repository does not match');
 			}
 		}
@@ -304,7 +307,7 @@ export function createDiscovery(report = () => {}) {
 				if (pypiPin.test(published?.info?.version || '') && matched) {
 					const scripts = Object.keys(project.scripts);
 					const corroborated = scripts.length === 1;
-					for (const bin of scripts) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) out.push({ name: bin, source: 'PyPI package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, server: { type: 'stdio', command: 'uvx', args: ['--from', `${project.name}==${published.info.version}`, bin], env: {} } });
+					for (const bin of scripts) if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bin)) out.push({ name: bin, source: 'PyPI package metadata', evidence: [repo.url], requires: [], authoritative: false, corroborated, pinned: true, provenancePackage: { registryType: 'pypi', identifier: project.name, version: published.info.version }, server: { type: 'stdio', command: 'uvx', args: ['--from', `${project.name}==${published.info.version}`, bin], env: {} } });
 				} else report('PyPI package missing or repository does not match');
 			}
 		}

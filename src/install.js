@@ -36,6 +36,8 @@ export async function install(request, ports) {
 	if (Object.keys(request.env).some(key => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) throw new Error('Invalid environment key');
 	/** @type {import('./domain/types.js').Candidate} */
 	let candidate;
+	/** @type {string | undefined} */
+	let sourceRepository;
 	if (request.command) {
 		if (!request.name) throw new Error('--command with a source requires --name; source is ignored');
 		candidate = { name: request.name || 'server', source: 'explicit command', evidence: [], requires: [], authoritative: true, pinned: true, server: { type: 'stdio', command: request.command, args: request.args, env: request.env } };
@@ -46,6 +48,7 @@ export async function install(request, ports) {
 			candidate = { name: request.name || new URL(source.endpoint).hostname, source: 'explicit endpoint', evidence: [], requires: [], authoritative: true, pinned: true, server: { type: request.transport === 'sse' ? 'sse' : 'http', url: validateRemoteUrl(source.endpoint).href, headers: {} } };
 		}
 		else {
+			sourceRepository = source.url;
 			const manifest = await discovery.readServerManifest(source);
 			/** @type {import('./domain/types.js').Candidate[]} */
 			let candidates = manifest ? (Array.isArray(manifest) ? manifest : [manifest]) : [];
@@ -80,6 +83,13 @@ export async function install(request, ports) {
 			}
 		}
 	}
+	const provenancePackage = candidate.provenancePackage || (candidate.package && candidate.pinned && candidate.package.version ? { registryType: candidate.package.registryType, identifier: candidate.package.identifier, version: candidate.package.version } : undefined);
+	if (sourceRepository && provenancePackage && ports.provenance) {
+		const result = await ports.provenance(provenancePackage, sourceRepository);
+		interaction.report(`Provenance ${result.status}: ${result.detail}`);
+		if (result.status === 'invalid') throw new Error(`Invalid package provenance: ${result.detail}`);
+	}
+	else if (sourceRepository && candidate.package && !candidate.pinned) interaction.report('Provenance unavailable: package version is not pinned');
 	if (candidate.corroborated) interaction.report('Using corroborated package metadata; no server.json or mcps.json found.');
 	if (request.name) candidate = { ...candidate, name: request.name };
 	if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(candidate.name)) throw new Error('Invalid server name');

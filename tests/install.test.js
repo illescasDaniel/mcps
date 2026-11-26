@@ -156,3 +156,20 @@ test('additional sensitive environment names are rejected case insensitively', a
 	}
 	await assert.doesNotReject(install({ ...request, env: { NODE_ENV: 'production' } }, fixture()));
 });
+
+test('given invalid provenance, when installing a pinned package, then configuration is not written', async () => {
+	const ports = fixture();
+	ports.discovery.readServerManifest = async () => ({ ...candidate, provenancePackage: { registryType: 'npm', identifier: 'example', version: '1.0.0' } });
+	ports.provenance = async () => ({ status: 'invalid', detail: 'signature rejected' });
+	await assert.rejects(install(request, ports), /Invalid package provenance/);
+	assert.equal(ports.writes.length, 0);
+});
+
+test('given unavailable provenance, when installing a pinned package, then the result is reported without claiming verification', async () => {
+	const ports = fixture(); const messages = [];
+	ports.discovery.readServerManifest = async () => ({ ...candidate, provenancePackage: { registryType: 'pypi', identifier: 'example', version: '1.0.0' } });
+	ports.provenance = async () => ({ status: 'unavailable', detail: 'verifier missing' });
+	ports.interaction.report = message => messages.push(message);
+	assert.equal((await install(request, ports)).success, true);
+	assert.ok(messages.some(message => message.includes('Provenance unavailable: verifier missing')));
+});

@@ -56,6 +56,55 @@ test('given supported project agents, when writing stdio configuration, then eve
 	} finally { process.chdir(cwd); }
 });
 
+test('given each supported agent, when removing a server, then other servers remain and repeated removal is safe', async () => {
+	const cwd = process.cwd(); const dir = await mkdtemp(join(tmpdir(), 'mcps-remove-')); process.chdir(dir);
+	try {
+		const server = { type: 'stdio', command: 'node', args: ['server.js'], env: {} };
+		for (const agent of ['codex', 'claude-code', 'opencode', 'cursor', 'gemini-cli']) {
+			await config.write(agent, 'project', 'keep', server);
+			await config.write(agent, 'project', 'remove', server);
+			assert.equal(await config.remove(agent, 'project', 'remove'), true, agent);
+			assert.equal(await config.remove(agent, 'project', 'remove'), false, agent);
+			assert.equal((await config.inspect(agent, 'project', 'keep', server)).kind, 'identical', agent);
+		}
+	} finally { process.chdir(cwd); }
+});
+
+test('given malformed or symlinked configuration, when removing, then it is not changed', async () => {
+	const cwd = process.cwd(); const dir = await mkdtemp(join(tmpdir(), 'mcps-remove-invalid-')); process.chdir(dir);
+	try {
+		await writeFile('.mcp.json', '{broken');
+		await assert.rejects(config.remove('claude-code', 'project', 'test'));
+		assert.equal(await readFile('.mcp.json', 'utf8'), '{broken');
+		const next = await mkdtemp(join(tmpdir(), 'mcps-remove-link-')); process.chdir(next);
+		await symlink(join(dir, '.mcp.json'), '.mcp.json');
+		await assert.rejects(config.remove('claude-code', 'project', 'test'), /symlink/i);
+	} finally { process.chdir(cwd); }
+});
+
+test('given Codex TOML containing comments, when adding or removing, then the file is preserved', async () => {
+	const cwd = process.cwd(); const dir = await mkdtemp(join(tmpdir(), 'mcps-toml-')); process.chdir(dir);
+	try {
+		const { mkdir } = await import('node:fs/promises'); await mkdir('.codex');
+		const original = '# important\nmodel = "example"\n[mcp_servers.test]\ncommand = "node"\n';
+		await writeFile('.codex/config.toml', original);
+		await assert.rejects(config.remove('codex', 'project', 'test'), /preserve comments/);
+		await assert.rejects(config.write('codex', 'project', 'new', { type: 'stdio', command: 'node', args: [], env: {} }), /preserve comments/);
+		assert.equal(await readFile('.codex/config.toml', 'utf8'), original);
+	} finally { process.chdir(cwd); }
+});
+
+test('given JSONC comments, when adding or removing, then the file is preserved', async () => {
+	const cwd = process.cwd(); const dir = await mkdtemp(join(tmpdir(), 'mcps-jsonc-')); process.chdir(dir);
+	try {
+		const original = '{"mcpServers": { // keep this\n "test": {"command":"node"}}}';
+		await writeFile('.mcp.json', original);
+		await assert.rejects(config.remove('claude-code', 'project', 'test'), /preserve comments/);
+		await assert.rejects(config.write('claude-code', 'project', 'new', { type: 'stdio', command: 'node', args: [], env: {} }), /preserve comments/);
+		assert.equal(await readFile('.mcp.json', 'utf8'), original);
+	} finally { process.chdir(cwd); }
+});
+
 test('given a global config without an agent detection marker, when inspected, then its entry is still detected', async () => {
 	const home = await mkdtemp(join(tmpdir(), 'mcps-home-'));
 	const project = await mkdtemp(join(tmpdir(), 'mcps-project-'));

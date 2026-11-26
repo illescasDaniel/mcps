@@ -238,3 +238,10 @@ test('verified moving branch is fetched using its original commit', async () => 
 		assert.ok(urls.some(url => url.includes(`/${sha}/sub/server.json`)));
 	} finally { globalThis.fetch = original; }
 });
+
+test('given a long display description, when parsing, then executable metadata is still validated', () => {
+	const doc = { name: 'io.github.owner/server', description: 'x'.repeat(200), version: '1.0.0', packages: [{ registryType: 'pypi', identifier: 'example', version: '1.0.0', transport: { type: 'stdio' } }] };
+	assert.equal(serverCandidates(doc, 'server.json')[0].package.spec, 'example==1.0.0');
+	doc.packages[0].identifier = '--invalid';
+	assert.throws(() => serverCandidates(doc, 'server.json'));
+});

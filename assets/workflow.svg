@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="110" viewBox="0 0 800 110" role="img" aria-labelledby="title desc">
+<title id="title">How mcps installs a server</title><desc id="desc">A repository is resolved to package metadata, reviewed, and written to agent configuration.</desc>
+<rect width="800" height="110" rx="14" fill="#172033"/>
+<g fill="#e9f0ff" font-family="sans-serif" font-size="17" text-anchor="middle"><text x="100" y="61">GitHub repo</text><text x="300" y="61">Resolve metadata</text><text x="500" y="61">Review</text><text x="700" y="61">Agent config</text></g>
+<g fill="none" stroke="#70e1c8" stroke-width="3"><path d="M167 55h55m-9-7 9 7-9 7M370 55h55m-9-7 9 7-9 7M559 55h55m-9-7 9 7-9 7"/></g></svg>

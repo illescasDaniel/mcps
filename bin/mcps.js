@@ -4,6 +4,7 @@ import { stdin, stdout } from 'node:process';
 import { Writable } from 'node:stream';
 import { parseArgs } from 'node:util';
 import { safe } from '../src/safe.js';
+import { checkNpmProvenance, checkPyPIProvenance } from '../src/provenance.js';
 import { install } from '../src/install.js';
 import { createDiscovery } from '../src/discovery.js';
 import { config, runtime } from '../src/adapters.js';
@@ -13,6 +14,7 @@ import { normalizeAgent, supportedAgents } from '../src/agents.js';
 const isAgent = value => supportedAgents.includes(/** @type {import('../src/domain/types.js').Agent} */ (value));
 
 const help = `Usage: mcps add <owner/repo|URL> [options]
+       mcps remove <name> [--agent <agent> ...] [--global] [--yes]
   -a, --agent <agent>   Target agent: codex, claude-code (claude), opencode,
                         cursor, gemini-cli (gemini); repeatable
   -g, --global          Use global configuration
@@ -43,7 +45,8 @@ function describeCandidate(candidate) {
 async function main() {
 	const { values, positionals } = parseArgs({ allowPositionals: true, options: { agent: { type: 'string', short: 'a', multiple: true }, global: { type: 'boolean', short: 'g' }, name: { type: 'string', short: 'n' }, transport: { type: 'string' }, command: { type: 'string' }, arg: { type: 'string', multiple: true }, env: { type: 'string', multiple: true }, 'allow-env': { type: 'string', multiple: true }, yes: { type: 'boolean', short: 'y' }, overwrite: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
 	if (values.help) { console.log(help); return; }
-	if (positionals.length !== 2 || positionals[0] !== 'add') throw new Error(help);
+	if (positionals.length !== 2 || !['add', 'remove', 'uninstall'].includes(positionals[0])) throw new Error(help);
+	if (positionals[0] !== 'add' && (values.name || values.transport || values.command || values.arg || values.env || values['allow-env'] || values.overwrite)) throw new Error('Options for add cannot be used with remove');
 	const transport = values.transport ? normalizeTransport(values.transport) : undefined;
 	if (transport && !['stdio', 'http', 'sse'].includes(transport)) throw new Error('Invalid transport');
 	const env = Object.create(null);
@@ -63,6 +66,23 @@ async function main() {
 		,inputSecret: async label => { if (!rl) throw new Error('Interactive input unavailable'); stdout.write(`${safe(label)}: `); muted = true; try { return await rl.question(''); } finally { muted = false; stdout.write('\n'); } },
 		inputValue: async label => ask(`${label}: `)
 	};
-	try { const selected = (values.agent || []).map(normalizeAgent); if (!selected.every(isAgent)) throw new Error('Invalid agent'); const result = await install({ source: positionals[1], agents: selected, scope: values.global ? 'global' : 'project', name: values.name, transport: /** @type {'stdio' | 'http' | 'sse' | undefined} */ (transport), command: values.command, args: values.arg || [], env, allowEnv: values['allow-env'] || [], yes: !!values.yes, overwrite: !!values.overwrite }, { discovery: createDiscovery(interaction.report), interaction, runtime, config }); for (const target of result.targets) console.log(`${target.agent}: ${target.status}${target.message ? ` (${safe(target.message)})` : ''}`); if (!result.success) process.exitCode = 1; } finally { rl?.close(); }
+	try {
+		const selected = (values.agent || []).map(normalizeAgent); if (!selected.every(isAgent)) throw new Error('Invalid agent');
+		if (positionals[0] !== 'add') {
+			const name = positionals[1];
+			if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name) || ['__proto__', 'prototype', 'constructor'].includes(name)) throw new Error('Invalid server name');
+			const scope = values.global ? 'global' : 'project';
+			const detected = await runtime.detectAgents(scope);
+			const targets = [...new Set(selected.length ? selected : values.yes ? detected : await interaction.chooseAgents(supportedAgents, detected) || [])];
+			if (!targets.length) throw new Error('No agents selected');
+			if (!values.yes && !/^y(es)?$/i.test(await ask(`Remove ${name} from ${targets.join(', ')} (${scope})? [y/N] `))) throw new Error('Cancelled');
+			for (const agent of targets) {
+				try { console.log(`${agent}: ${await config.remove(agent, scope, name) ? 'removed' : 'not found'}`); }
+				catch (error) { console.error(`${agent}: ${safe(error instanceof Error ? error.message : String(error))}`); process.exitCode = 1; }
+			}
+			return;
+		}
+		const result = await install({ source: positionals[1], agents: selected, scope: values.global ? 'global' : 'project', name: values.name, transport: /** @type {'stdio' | 'http' | 'sse' | undefined} */ (transport), command: values.command, args: values.arg || [], env, allowEnv: values['allow-env'] || [], yes: !!values.yes, overwrite: !!values.overwrite }, { discovery: createDiscovery(interaction.report), interaction, runtime, config, provenance: (pkg, repo) => pkg.registryType === 'npm' ? checkNpmProvenance(pkg.identifier, pkg.version) : checkPyPIProvenance(pkg.identifier, pkg.version, repo) }); for (const target of result.targets) console.log(`${target.agent}: ${target.status}${target.message ? ` (${safe(target.message)})` : ''}`); if (!result.success) process.exitCode = 1;
+	} finally { rl?.close(); }
 }
 main().catch(error => { console.error(`mcps: ${safe(String(error.message))}`); process.exitCode = 1; });
