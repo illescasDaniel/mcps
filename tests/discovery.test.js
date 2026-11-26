@@ -207,7 +207,7 @@ test('remote sources reject insecure and deceptive hosts', () => {
 test('hostile two MiB pnpm line is processed promptly', async () => {
 	const original = globalThis.fetch;
 	try {
-		globalThis.fetch = async url => String(url).endsWith('/pnpm-workspace.yaml') ? new Response('- ' + ' '.repeat(2 * 1024 * 1024 - 2)) : new Response('', { status: 404 });
+		globalThis.fetch = async url => String(url).endsWith('/pnpm-workspace.yaml') ? new Response('- ' + ' '.repeat(2 * 1024 * 1024 - 2)) : String(url).endsWith('/package.json') ? Response.json({}) : new Response('', { status: 404 });
 		const start = performance.now();
 		await createDiscovery().findPackageCandidates({ owner: 'owner', name: 'repo', url: 'https://github.com/owner/repo' });
 		assert.ok(performance.now() - start < 1000);

@@ -15,7 +15,7 @@ node bin/mcps.js add owner/repo --transport http -a codex -y
 node bin/mcps.js add owner/repo -g -a codex -a claude -y
 ```
 
-Tree URLs may be shorthand (`owner/repo/tree/<ref>/<path>`) or full GitHub URLs. Use `--global` / `-g` for user-wide configuration; existing global entries are checked for conflicts even when the agent is not auto-detected. Use `--env KEY=VALUE` for server environment values, and `--yes` to skip review for an unambiguous configuration or a corroborated package (a single published executable whose repository URL and pinned version match). `--transport stdio|http|sse` filters candidates when a server publishes both a package and a remote endpoint; without it, `--yes` prefers the pinned stdio package. Optional inputs, headers and remote URL variables are skipped in non-interactive mode when they have a default; required ones without a default still fail. Top-level `environmentVariables` are inherited by package candidates. Ambiguous or uncorroborated candidates still require an explicit `--command` or a GitHub tree URL that identifies a monorepo subpackage. Existing conflicting entries require confirmation or `--overwrite`. Configuration alone does not verify that the server starts.
+Tree URLs may be shorthand (`owner/repo/tree/<ref>/<path>`) or full GitHub URLs. Use `--global` / `-g` for user-wide configuration; existing global entries are checked for conflicts even when the agent is not auto-detected. Use `--env KEY=VALUE` for server environment values, and `--yes` to skip review for an unambiguous configuration or a corroborated package (a single published executable whose repository URL and pinned version match). `--transport stdio|http|sse` filters candidates when a server publishes both a package and a remote endpoint; without it, `--yes` prefers the pinned stdio package. Optional inputs and headers without values are skipped in non-interactive mode; required inputs and URL variables need a value or default. Top-level `environmentVariables` are inherited by package candidates. Ambiguous or uncorroborated candidates require interactive selection or an explicit `--command`. Existing conflicting entries require confirmation or `--overwrite`. Configuration alone does not verify that the server starts.
 
 Agent names accept `claude` for `claude-code` and `gemini` for `gemini-cli`. Set `GITHUB_TOKEN` or `GH_TOKEN` to raise the GitHub API rate limit used when listing Go `cmd/` directories or monorepo workspaces. Metadata containing only unsupported package types (for example OCI-only servers) or placeholder versions (such as `$VERSION`) is rejected with a clear error rather than guessed. Remote URL variables declared in `server.json` are supported when they have a default or are supplied interactively; secret URL variables are rejected.
 
@@ -34,7 +34,7 @@ A Go repository can provide `mcps.json` at its root. This is an mcps-specific fo
 }
 ```
 
-The package path must be within the module in `go.mod`. The version may be a concrete version or `latest`. Add other necessary executable prerequisites to `requires`.
+The package path must be within the module in `go.mod`, and that module must belong to the source GitHub repository. The version may be a concrete version or `latest`. Add other necessary executable prerequisites to `requires`.
 
 Run `npm test` for the offline tests and `npm run typecheck` to check the core use case and adapters against their TypeScript interfaces. See [the approved specification](specs/mcps/SPEC.md) for intended behavior.
 
