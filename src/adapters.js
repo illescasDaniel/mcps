@@ -94,20 +94,33 @@ export const config = {
 		const expected = agents[agent].transformConfig(name, canonical(server), { local, configKey: key });
 		return isDeepStrictEqual(existing, expected) ? { kind: 'identical' } : { kind: 'conflict', server };
 	},
+	async protect(agent, scope) {
+		await guardConfig(agent, scope);
+		const [entry] = await listInstalledServers({ agents: [agent], global: scope === 'global' });
+		if (!entry?.configPath) throw new Error('Cannot locate configuration to protect secrets');
+		try { await chmod(entry.configPath, 0o600); } catch (error) { throw new Error(`Cannot restrict permissions on ${entry.configPath}`, { cause: error }); }
+		if (scope === 'project') {
+			try { await promisify(execFile)('git', ['check-ignore', '-q', '--', entry.configPath]); }
+			catch { return `Warning: secret-containing configuration may not be git-ignored: ${entry.configPath}`; }
+		}
+	},
 	async write(agent, scope, name, server, secret = false) {
 		await guardConfig(agent, scope);
 		if (!agents[agent].supportedTransports.includes(server.type)) throw new Error('Unsupported transport');
 		if (['__proto__', 'prototype', 'constructor'].includes(name) || Object.keys(server.type === 'stdio' ? server.env : server.headers).some(key => key === '__proto__')) throw new Error('Unsupported configuration key');
-		const result = upsertServer(agent, name, canonical(server), { local: scope === 'project' });
-		if (!result.success || result.droppedFields?.length) throw new Error('Configuration write failed');
+		let path = null;
 		if (secret) {
+			// Close the exposure window: restrict an existing file before the secret lands in it, and create new files owner-only.
 			const [entry] = await listInstalledServers({ agents: [agent], global: scope === 'global' });
-			if (!entry?.configPath) throw new Error('Cannot locate configuration to protect secrets');
-			await chmod(entry.configPath, 0o600);
-			if (scope === 'project') {
-				try { await promisify(execFile)('git', ['check-ignore', '-q', '--', entry.configPath]); }
-				catch { return `Warning: secret-containing configuration may not be git-ignored: ${entry.configPath}`; }
-			}
+			path = entry?.configPath || null;
+			if (!path) throw new Error('Cannot locate configuration to protect secrets');
+			try { await chmod(path, 0o600); } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw new Error(`Cannot restrict permissions on ${path}`, { cause: error }); }
 		}
+		const previousMask = secret ? process.umask(0o077) : null;
+		let result;
+		try { result = upsertServer(agent, name, canonical(server), { local: scope === 'project' }); }
+		finally { if (previousMask !== null) process.umask(previousMask); }
+		if (!result.success || result.droppedFields?.length) throw new Error('Configuration write failed');
+		if (secret) return config.protect(agent, scope);
 	}
 };

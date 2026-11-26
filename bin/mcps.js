@@ -34,7 +34,7 @@ function describeCandidate(candidate) {
 	if (candidate.server.type === 'stdio') {
 		const cmd = [candidate.server.command, ...candidate.server.args].join(' ');
 		const pkg = candidate.package ? ` (${candidate.package.spec})` : '';
-		return `${candidate.name} (${candidate.source}) — stdio: ${cmd}${pkg}`;
+		return `${candidate.name} (${candidate.source}${candidate.evidence?.length ? `; ${candidate.evidence.join(', ')}` : ''}) — stdio: ${cmd}${pkg}`;
 	}
 	const url = new URL(candidate.server.url);
 	return `${candidate.name} (${candidate.source}) — ${candidate.server.type}: ${url.href}`;

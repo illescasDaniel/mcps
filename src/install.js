@@ -94,6 +94,10 @@ export async function install(request, ports) {
 		if (/\{[^{}]+\}/.test(url)) throw new Error('Unresolved remote URL variable');
 		const remote = validateRemoteUrl(url);
 		candidate = { ...candidate, server: { ...candidate.server, url: remote.href }, pendingUrlVariables: [] };
+		interaction.report(`Resolved remote URL: ${remote.href}`);
+	} else if (candidate.server.type !== 'stdio') {
+		const remote = validateRemoteUrl(candidate.server.url);
+		candidate = { ...candidate, server: { ...candidate.server, url: remote.href } };
 	}
 	if (candidate.package) {
 		if (candidate.server.type !== 'stdio') throw new Error('Package requires stdio transport');
@@ -173,9 +177,9 @@ export async function install(request, ports) {
 	for (const agent of [...new Set(selected)]) {
 		try {
 			const existing = await config.inspect(agent, request.scope, candidate.name, candidate.server);
-			if (existing.kind === 'identical') { targets.push({ agent, status: 'unchanged' }); continue; }
-			if (existing.kind === 'conflict' && !request.overwrite && (request.yes || !interaction.isInteractive() || !await interaction.confirmOverwrite(agent, candidate.name))) { targets.push({ agent, status: 'skipped', message: 'Existing entry differs' }); continue; }
 			const secret = !!(candidate.sensitiveArgs?.length || candidate.sensitiveEnv?.length || candidate.sensitiveHeaders?.length);
+			if (existing.kind === 'identical') { if (secret) { const warning = await config.protect?.(agent, request.scope); if (typeof warning === 'string') interaction.report(warning); } targets.push({ agent, status: 'unchanged' }); continue; }
+			if (existing.kind === 'conflict' && !request.overwrite && (request.yes || !interaction.isInteractive() || !await interaction.confirmOverwrite(agent, candidate.name))) { targets.push({ agent, status: 'skipped', message: 'Existing entry differs' }); continue; }
 			const warning = await config.write(agent, request.scope, candidate.name, candidate.server, secret);
 			if (typeof warning === 'string') interaction.report(warning);
 			targets.push({ agent, status: 'written' });

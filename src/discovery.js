@@ -81,7 +81,8 @@ export function normalizeRepoUrl(url) {
 }
 
 const limit = 2 * 1024 * 1024;
-const npmPin = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const semverId = '(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)';
+const npmPin = new RegExp(`^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-${semverId}(?:\\.${semverId})*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$`);
 const pypiPin = /^\d+(\.\d+)*((a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?$/;
 
 /** @param {string} url @param {boolean} [optional] @param {Record<string, string>} [headers] @returns {Promise<string | null>} */
@@ -243,7 +244,7 @@ export function createDiscovery(report = () => {}) {
 			candidate.evidence = [repo.url, candidate.source, ...candidate.evidence];
 			const pkg = candidate.package; if (!pkg) continue;
 			if (pkg.registryType === 'npm' && pkg.version) {
-				const data = await fetchJson(`https://registry.npmjs.org/${encodeURIComponent(pkg.identifier)}/${encodeURIComponent(pkg.version)}`, true);
+				const data = await fetchJson(`https://registry.npmjs.org/${encodeURIComponent(pkg.identifier)}/${encodeURIComponent(candidate.pinned ? pkg.version : 'latest')}`, true);
 				if (candidate.pinned && !await makeSameRepo(repo)(typeof data?.repository === 'string' ? data.repository : data?.repository?.url)) {
 					candidate.authoritative = false;
 					report(`npm package repository does not match ${repo.url}; confirmation required`);
@@ -331,14 +332,16 @@ export function createDiscovery(report = () => {}) {
 		},
 		readServerManifest: async repo => { const raw = await file(repo, 'server.json'); return raw === null ? null : enrich(serverCandidates(JSON.parse(raw), 'server.json'), repo); },
 		findRegistryCandidates: async (repo, strict = false) => {
-			let cursor; let count = 0; const found = [];
+			let cursor; let count = 0; let pages = 0; const found = []; const seen = new Set();
 			const expected = normalizeRepoUrl(repo.url);
 			try {
 				do {
+					if (++pages > 10) throw new Error('Registry search page limit reached');
 					const term = repo.name.length >= 3 ? repo.name : `${repo.owner}/${repo.name}`;
 					const query = new URLSearchParams({ search: term, version: 'latest', limit: '100' }); if (cursor) query.set('cursor', cursor);
 					const data = await fetchJson(`https://registry.modelcontextprotocol.io/v0.1/servers?${query}`);
-					for (const item of data.servers || []) {
+					if (!data || typeof data !== 'object' || !Array.isArray(data.servers) || (data.metadata !== undefined && (typeof data.metadata !== 'object' || data.metadata === null))) throw new Error('Registry response malformed');
+					for (const item of data.servers) {
 						if (++count > 100) throw new Error('Registry search limit reached');
 						const server = item.server;
 						const repoMatches = typeof server?.repository?.url === 'string' && normalizeRepoUrl(server.repository.url) === expected && (!repo.subpath || server.repository.subfolder === repo.subpath);
@@ -353,6 +356,8 @@ export function createDiscovery(report = () => {}) {
 						}
 					}
 					cursor = data.metadata?.nextCursor;
+					if (cursor !== undefined && cursor !== null && (typeof cursor !== 'string' || !cursor || seen.has(cursor))) throw new Error('Registry cursor invalid or repeated');
+					if (cursor) seen.add(cursor); else cursor = undefined;
 					if (cursor && count >= 100) throw new Error('Registry search limit reached');
 				} while (cursor);
 			} catch (error) { report(`Registry search unavailable or incomplete: ${error instanceof Error ? error.message : 'unknown error'}`); if (strict) throw new Error('Registry search incomplete; rerun interactively or use --command'); return []; }

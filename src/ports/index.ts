@@ -29,6 +29,8 @@ export interface RuntimePort {
 export interface ClientConfigPort {
 	inspect(agent: Agent, scope: Scope, name: string, server: Server): Promise<ExistingEntry>;
 	write(agent: Agent, scope: Scope, name: string, server: Server, secret?: boolean): Promise<string | void>;
+	/** Restrict an existing configuration file that holds user-typed secrets to its owner. */
+	protect?(agent: Agent, scope: Scope): Promise<string | void>;
 }
 
 export interface InstallUseCase {

@@ -48,7 +48,11 @@ Remote endpoints require HTTPS, except HTTP on localhost, 127.0.0.1 or [::1]. Wi
 
 Project configuration paths must not contain symlinks, including dangling links.
 
-Prompted secrets are stored in client configuration files, which are restricted to mode 0600. Project files that are not confirmed git-ignored produce a warning.
+Prompted secrets are stored in plaintext in the client configuration file. Mcps restricts an existing file to mode 0600 before writing, creates new files owner-only, repairs permissions when an identical entry already exists, and fails loudly if it cannot. Project files that are not confirmed git-ignored produce a warning. Symlinks are refused for project configuration paths and for the final global configuration file; parent directories of global configuration are not checked.
+
+Trust model: npm `repository` and PyPI project URLs are publisher-supplied, so a match is corroboration, not proof of ownership; PyPI executable names come from the repository's `pyproject.toml`, not the published release. Provenance attestations are not checked. A bare URL or `--env KEY=VALUE` secret can still appear in shell history or process listings.
+
+The resolved remote URL is shown before any credential prompt and is stored exactly as shown. Registry searches are bounded (10 pages, 100 entries, no repeated cursors, strict response shape); an incomplete search blocks `--yes`.
 
 When using `--command`, provide `--name`; the positional source is ignored. Pnpm workspace lines longer than 4096 characters are ignored.
 
