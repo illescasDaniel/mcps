@@ -46,6 +46,8 @@ export async function install(request, ports) {
 			let candidates = manifest ? (Array.isArray(manifest) ? manifest : [manifest]) : [];
 			if (!candidates.length) candidates = await discovery.findRegistryCandidates(source);
 			if (!candidates.length) candidates = await discovery.findPackageCandidates(source);
+			if (source.ref && source.nonDefaultRef && request.yes) throw new Error('Non-default ref requires interactive confirmation or --command');
+			if (source.ref) for (const item of candidates) item.evidence.push(`ref: ${source.ref}; subpath: ${source.subpath || '/'}`);
 			if (!candidates.length) {
 				if (request.yes || !interaction.isInteractive() || !interaction.inputValue) throw new Error('No server candidate found; provide --command');
 				const command = await interaction.inputValue('Server executable');
@@ -61,7 +63,7 @@ export async function install(request, ports) {
 			const trusted = candidates[0].authoritative || candidates[0].corroborated;
 			const stdioCandidates = candidates.filter(x => x.server.type === 'stdio' && (x.authoritative || x.corroborated) && x.pinned);
 			const remoteCandidates = candidates.filter(x => x.server.type !== 'stdio');
-			if (candidates.length === 1 && trusted && candidates[0].pinned) candidate = candidates[0];
+			if (candidates.length === 1 && trusted && candidates[0].pinned && !source.nonDefaultRef) candidate = candidates[0];
 			else if (request.yes && stdioCandidates.length === 1 && remoteCandidates.length > 0 && stdioCandidates.length + remoteCandidates.length === candidates.length) {
 				interaction.report('Multiple transports available; selecting stdio package (use --transport http for remote).');
 				candidate = stdioCandidates[0];

@@ -172,3 +172,12 @@ test('mutable versions and foreign Go modules are not trusted', () => {
 	assert.equal(goCandidate(manifest, 'github.com/owner/repo', repo).pinned, false);
 	assert.throws(() => goCandidate({ ...manifest, go: { ...manifest.go, package: 'evil.example/pkg' } }, 'evil.example/pkg', repo), /source repository/);
 });
+
+test('tree refs reject object IDs and unverified refs', async () => {
+	assert.throws(() => repository('owner/repo/tree/abcdef123/path'), /Unsafe/);
+	assert.throws(() => repository('owner/repo/tree/refs%2Fpull%2F1%2Fhead/path'), /Unsafe/);
+	const original = globalThis.fetch;
+	globalThis.fetch = async () => new Response('', { status: 404 });
+	try { await assert.rejects(createDiscovery().resolve('owner/repo/tree/evil/path'), /Unable to verify repository ref/); }
+	finally { globalThis.fetch = original; }
+});

@@ -7,6 +7,7 @@ export interface Repository {
 	name: string;
 	url: string;
 	ref?: string;
+	nonDefaultRef?: boolean;
 	subpath?: string;
 }
 

@@ -41,3 +41,4 @@ Run `npm test` for the offline tests and `npm run typecheck` to check the core u
 Dangerous environment variables that can change runtime or network behavior are rejected unless explicitly allowed with repeatable `--allow-env NAME`. Review displayed metadata values before installing; only values entered at secret prompts are redacted.
 
 Automatic selection requires exact npm or PyPI versions; Go `latest` requires confirmation. Go extension modules must belong to the source GitHub repository.
+Tree URL refs must be verified GitHub branches or tags. Non-default refs require interactive confirmation; object IDs and `refs/` names are rejected.

@@ -152,6 +152,7 @@ export function repository(source) {
 		}
 	}
 	if (['.', '..'].includes(owner) || ['.', '..'].includes(name)) throw new Error('Invalid repository');
+	if (ref && (/^[0-9a-f]{7,40}$/i.test(ref) || /^refs\//i.test(ref))) throw new Error('Unsafe repository ref');
 	if (ref && [ref, ...(subpath ? subpath.split('/') : [])].some(x => !x || x === '.' || x === '..' || /[%\\?#\u0000-\u001f\u007f-\u009f]/.test(x))) throw new Error('Invalid repository URL');
 	return { owner, name, url: `https://github.com/${owner}/${name}`, ...(ref ? { ref } : {}), ...(subpath ? { subpath } : {}) };
 }
@@ -295,7 +296,19 @@ export function createDiscovery(report = () => {}) {
 		return out;
 	}
 	return {
-		resolve: async source => repository(source),
+		resolve: async source => {
+			const repo = repository(source);
+			if ('endpoint' in repo || !repo.ref) return repo;
+			const base = `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
+			try {
+				const branch = await fetchJson(`${base}/branches/${encodeURIComponent(repo.ref)}`, true, githubHeaders());
+				const tag = branch ? null : await fetchJson(`${base}/git/ref/tags/${encodeURIComponent(repo.ref)}`, true, githubHeaders());
+				if (!branch && !tag) throw new Error('Branch or tag does not exist');
+				const info = await fetchJson(base, false, githubHeaders());
+				if (typeof info?.default_branch !== 'string') throw new Error('Missing default branch');
+				return { ...repo, nonDefaultRef: !branch || repo.ref !== info.default_branch };
+			} catch (error) { throw new Error(`Unable to verify repository ref: ${error instanceof Error ? error.message : 'unknown error'}`); }
+		},
 		readServerManifest: async repo => { const raw = await file(repo, 'server.json'); return raw === null ? null : enrich(serverCandidates(JSON.parse(raw), 'server.json'), repo); },
 		findRegistryCandidates: async repo => {
 			let cursor; let count = 0; const found = [];
