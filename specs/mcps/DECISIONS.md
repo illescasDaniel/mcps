@@ -31,3 +31,5 @@ Additional decisions confirmed during compatibility testing:
 22. **Server npm association:** A pinned npm package in server metadata requires a matching version-document repository for automatic selection.
 23. **Immutable ref reads:** Resolve verified branches and tags to commit IDs before reading repository files, and show the ref and short commit ID.
 24. **Documentation consistency:** Describe trust tiers, ref pinning, endpoint restrictions, environment overrides, symlink refusal and secret storage together with their current behavior.
+
+- Reject symlinks in project configuration paths, including all OpenCode candidate paths, and reject symlinked global configuration files. This conservative OpenCode check also rejects unused candidate links.

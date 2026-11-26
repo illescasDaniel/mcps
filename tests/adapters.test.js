@@ -91,3 +91,21 @@ test('project configuration refuses existing and dangling symlinks', async () =>
 		await assert.rejects(lstat('missing'), { code: 'ENOENT' });
 	} finally { process.chdir(cwd); }
 });
+
+test('OpenCode refuses symlinks in alternate config paths', async () => {
+	const cwd = process.cwd(); const server = { type: 'stdio', command: 'node', args: [], env: {} };
+	try {
+		for (const path of ['opencode.json', '.opencode']) {
+			const dir = await mkdtemp(join(tmpdir(), 'mcps-opencode-')); process.chdir(dir);
+			const target = await mkdtemp(join(tmpdir(), 'mcps-target-'));
+			await writeFile(join(target, 'opencode.json'), 'untouched');
+			await symlink(path === '.opencode' ? target : join(target, 'opencode.json'), path);
+			await assert.rejects(config.inspect('opencode', 'project', 'test', server), /symlink/i);
+			await assert.rejects(config.write('opencode', 'project', 'test', server), /symlink/i);
+			assert.equal(await readFile(join(target, 'opencode.json'), 'utf8'), 'untouched');
+		}
+		const dir = await mkdtemp(join(tmpdir(), 'mcps-opencode-')); process.chdir(dir);
+		await symlink('missing', 'opencode.json');
+		await assert.rejects(config.write('opencode', 'project', 'test', server), /symlink/i);
+	} finally { process.chdir(cwd); }
+});

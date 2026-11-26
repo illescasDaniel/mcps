@@ -41,10 +41,26 @@ async function refuseSymlinks(path) {
 	}
 }
 
+/** Resolve the same destination add-mcp selects, rejecting dangling candidate links too. */
+async function guardConfig(agent, scope) {
+	const local = scope === 'project';
+	const definition = agents[agent];
+	const cwd = process.cwd();
+	if (local && agent === 'opencode') {
+		for (const path of ['opencode.jsonc', 'opencode.json', '.opencode/opencode.jsonc', '.opencode/opencode.json']) await refuseSymlinks(join(cwd, path));
+	}
+	const path = definition.resolveConfigPath ? definition.resolveConfigPath(definition, { local, cwd }) : local ? join(cwd, definition.localConfigPath || definition.configPath) : definition.configPath;
+	if (local) await refuseSymlinks(path);
+	else {
+		try { if ((await lstat(path)).isSymbolicLink()) throw new Error(`Refusing symlinked configuration: ${path}`); }
+		catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error; }
+	}
+}
+
 /** @satisfies {import('./ports/index.js').ClientConfigPort} */
 export const config = {
 	async inspect(agent, scope, name, server) {
-		if (scope === 'project' && agents[agent].localConfigPath) await refuseSymlinks(join(process.cwd(), agents[agent].localConfigPath));
+		await guardConfig(agent, scope);
 		const [entry] = await listInstalledServers({ agents: [agent], global: scope === 'global' });
 		if (!entry || entry.error || !entry.configPath) throw new Error('Cannot read agent configuration');
 		const local = scope === 'project';
@@ -79,7 +95,7 @@ export const config = {
 		return isDeepStrictEqual(existing, expected) ? { kind: 'identical' } : { kind: 'conflict', server };
 	},
 	async write(agent, scope, name, server, secret = false) {
-		if (scope === 'project' && agents[agent].localConfigPath) await refuseSymlinks(join(process.cwd(), agents[agent].localConfigPath));
+		await guardConfig(agent, scope);
 		if (!agents[agent].supportedTransports.includes(server.type)) throw new Error('Unsupported transport');
 		if (['__proto__', 'prototype', 'constructor'].includes(name) || Object.keys(server.type === 'stdio' ? server.env : server.headers).some(key => key === '__proto__')) throw new Error('Unsupported configuration key');
 		const result = upsertServer(agent, name, canonical(server), { local: scope === 'project' });
