@@ -1,5 +1,5 @@
 {
-	"name": "mcps",
+	"name": "mcps-installer",
 	"version": "0.1.0",
 	"type": "module",
 	"bin": {
