@@ -10,9 +10,6 @@ CLI**.
 
 ![Repository metadata is resolved, reviewed, and written to agent configuration](assets/workflow.svg)
 
-> **Status:** under development and not yet published to npm. The commands below
-> show the intended `npx` usage; from a checkout, run `node bin/mcps.js` instead.
-
 ## Example: install CodeNav
 
 [CodeNav](https://github.com/illescasDaniel/codenav-mcp) is a Python
@@ -64,11 +61,15 @@ Requires Node.js 22 or newer and the runtime the server needs (`npx`, `uvx`, or
 `go`).
 
 ```sh
+npx mcps add owner/repo -a codex -a claude-code
+```
+
+Or, from a checkout:
+
+```sh
 npm install
 node bin/mcps.js add owner/repo -a codex -a claude-code
 ```
-
-Once the package is published, `npx mcps ...` works without a checkout.
 
 ## Quick start
 

@@ -1,6 +1,6 @@
 # Releasing to npm
 
-The package is not yet published. Release only after reviewing the exact commit, running the checks, confirming the package name is available, and confirming the license. Node.js 22 or newer is required.
+Release only after reviewing the exact commit, running the checks, confirming the package name is available, and confirming the license. Node.js 22 or newer is required.
 
 1. Run `npm ci`, `npm run typecheck`, and `npm test`.
 2. Inspect `npm pack --dry-run` and test the resulting package in a scratch directory. Confirm the `bin/`, `src/`, and `schemas/` files are included.
