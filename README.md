@@ -17,7 +17,7 @@ code-navigation MCP server. Install it for Codex and Claude Code with one
 command:
 
 ```sh
-npx mcps-installer add illescasDaniel/codenav-mcp -a codex -a claude-code
+npx @danielxir96/mcps add illescasDaniel/codenav-mcp -a codex -a claude-code
 ```
 
 `mcps` reads the repository's `server.json`, finds the pinned PyPI release, and
@@ -41,19 +41,19 @@ Useful variations:
 
 ```sh
 # Global (user-wide) configuration instead of project scope
-npx mcps-installer add illescasDaniel/codenav-mcp -a codex -g
+npx @danielxir96/mcps add illescasDaniel/codenav-mcp -a codex -g
 
 # Pass a server environment variable
-npx mcps-installer add illescasDaniel/codenav-mcp -a codex --env CODENAV_MCP_READ_ONLY=1
+npx @danielxir96/mcps add illescasDaniel/codenav-mcp -a codex --env CODENAV_MCP_READ_ONLY=1
 
 # Skip review; valid here because the package is pinned and corroborated
-npx mcps-installer add illescasDaniel/codenav-mcp -a codex -y
+npx @danielxir96/mcps add illescasDaniel/codenav-mcp -a codex -y
 
 # Later, remove it
-npx mcps-installer remove codenav-mcp -a codex
+npx @danielxir96/mcps remove codenav-mcp -a codex
 ```
 
-From this checkout, replace `npx mcps-installer` with `node bin/mcps.js`.
+From this checkout, replace `npx @danielxir96/mcps` with `node bin/mcps.js`.
 
 ## Install
 
@@ -61,7 +61,7 @@ Requires Node.js 22 or newer and the runtime the server needs (`npx`, `uvx`, or
 `go`).
 
 ```sh
-npx mcps-installer add owner/repo -a codex -a claude-code
+npx @danielxir96/mcps add owner/repo -a codex -a claude-code
 ```
 
 Or, from a checkout:
@@ -75,22 +75,22 @@ node bin/mcps.js add owner/repo -a codex -a claude-code
 
 ```sh
 # Install for explicit agents (repeat -a)
-npx mcps-installer add owner/repo -a codex -a claude-code
+npx @danielxir96/mcps add owner/repo -a codex -a claude-code
 
 # Custom name and a PyPI executable
-npx mcps-installer add owner/repo --name my-server --command uvx --arg my-server -a cursor
+npx @danielxir96/mcps add owner/repo --name my-server --command uvx --arg my-server -a cursor
 
 # A package inside a monorepo
-npx mcps-installer add owner/repo/tree/main/packages/server -a codex -y
+npx @danielxir96/mcps add owner/repo/tree/main/packages/server -a codex -y
 
 # A remote HTTP endpoint
-npx mcps-installer add owner/repo --transport http -a codex -y
+npx @danielxir96/mcps add owner/repo --transport http -a codex -y
 
 # User-wide configuration, no review
-npx mcps-installer add owner/repo -g -a codex -a claude -y
+npx @danielxir96/mcps add owner/repo -g -a codex -a claude -y
 
 # Remove (alias: uninstall); asks for confirmation without --yes
-npx mcps-installer remove my-server -a codex -y
+npx @danielxir96/mcps remove my-server -a codex -y
 ```
 
 Without `-a`, mcps lets you pick from the agents it detects (or from all

@@ -1,5 +1,5 @@
 {
-	"name": "mcps-installer",
+	"name": "@danielxir96/mcps",
 	"version": "0.1.0",
 	"type": "module",
 	"bin": {
@@ -46,5 +46,8 @@
 	"homepage": "https://github.com/illescasDaniel/mcps#readme",
 	"bugs": {
 		"url": "https://github.com/illescasDaniel/mcps/issues"
+	},
+	"publishConfig": {
+		"access": "public"
 	}
 }
