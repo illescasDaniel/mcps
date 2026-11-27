@@ -8,7 +8,7 @@ writes the result through [`add-mcp`](https://www.npmjs.com/package/add-mcp).
 It supports **Codex**, **Claude Code**, **OpenCode**, **Cursor**, and **Gemini
 CLI**.
 
-![Repository metadata is resolved, reviewed, and written to agent configuration](assets/workflow.svg)
+![Repository metadata is resolved, reviewed, and written to agent configuration](https://raw.githubusercontent.com/illescasDaniel/mcps/main/assets/workflow.svg)
 
 ## Example: install CodeNav
 
