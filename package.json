@@ -3,7 +3,7 @@
 	"version": "0.1.0",
 	"type": "module",
 	"bin": {
-		"mcps": "./bin/mcps.js"
+		"mcps": "bin/mcps.js"
 	},
 	"engines": {
 		"node": ">=22"
