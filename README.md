@@ -1,72 +1,152 @@
 # mcps
 
-An MCP installer that resolves repository metadata and uses `add-mcp` to update supported agent configurations. This project is under development and has not been published.
+Install an MCP server in your coding agents from a GitHub repository, without
+hand-editing configuration files.
+
+`mcps` resolves a repository to launch metadata, shows you what it found, and
+writes the result through [`add-mcp`](https://www.npmjs.com/package/add-mcp).
+It supports **Codex**, **Claude Code**, **OpenCode**, **Cursor**, and **Gemini
+CLI**.
 
 ![Repository metadata is resolved, reviewed, and written to agent configuration](assets/workflow.svg)
 
-A GitHub repository is resolved to metadata, reviewed, and written to the selected agent configuration. Supported clients are Codex, Claude Code, OpenCode, Cursor, and Gemini CLI.
+> **Status:** under development and not yet published to npm. The commands below
+> show the intended `npx` usage; from a checkout, run `node bin/mcps.js` instead.
 
-## Quick start
+## Example: install CodeNav
 
-Requires Node.js 22 or newer and the runtime required by the server (`npx`, `uvx`, or `go`). From this checkout:
+[CodeNav](https://github.com/illescasDaniel/codenav-mcp) is a Python
+code-navigation MCP server. Install it for Codex and Claude Code with one
+command:
+
+```sh
+npx mcps add illescasDaniel/codenav-mcp -a codex -a claude-code
+```
+
+`mcps` reads the repository's `server.json`, finds the pinned PyPI release, and
+proposes:
+
+```text
+uvx --from codenav-mcp==1.0.4 codenav-mcp
+```
+
+After you confirm, the equivalent configuration is written for each agent (the
+Codex form looks like this):
+
+```toml
+[mcp_servers.codenav-mcp]
+command = "uvx"
+args = [ "--from", "codenav-mcp==1.0.4", "codenav-mcp" ]
+env = { }
+```
+
+Useful variations:
+
+```sh
+# Global (user-wide) configuration instead of project scope
+npx mcps add illescasDaniel/codenav-mcp -a codex -g
+
+# Pass a server environment variable
+npx mcps add illescasDaniel/codenav-mcp -a codex --env CODENAV_MCP_READ_ONLY=1
+
+# Skip review; valid here because the package is pinned and corroborated
+npx mcps add illescasDaniel/codenav-mcp -a codex -y
+
+# Later, remove it
+npx mcps remove codenav-mcp -a codex
+```
+
+From this checkout, replace `npx mcps` with `node bin/mcps.js`.
+
+## Install
+
+Requires Node.js 22 or newer and the runtime the server needs (`npx`, `uvx`, or
+`go`).
 
 ```sh
 npm install
 node bin/mcps.js add owner/repo -a codex -a claude-code
-node bin/mcps.js add owner/repo --name my-server --command uvx --arg my-server -a cursor
-node bin/mcps.js add owner/repo/tree/main/packages/server -a codex -y
-node bin/mcps.js add owner/repo --transport http -a codex -y
-node bin/mcps.js add owner/repo -g -a codex -a claude -y
-node bin/mcps.js remove my-server -a codex -y
 ```
 
-Removal uses the configured server name, supports the same agent aliases and project/global scopes, and preserves other entries. `uninstall` is an alias for `remove`; without `--yes`, removal asks for confirmation.
+Once the package is published, `npx mcps ...` works without a checkout.
 
-Tree URLs may be shorthand (`owner/repo/tree/<ref>/<path>`) or full GitHub URLs. Use `--global` / `-g` for user-wide configuration; existing global entries are checked for conflicts even when the agent is not auto-detected. Use `--env KEY=VALUE` for server environment values, and `--yes` to skip review for an unambiguous configuration or a corroborated package (a single published executable whose repository URL and pinned version match). `--transport stdio|http|sse` filters candidates when a server publishes both a package and a remote endpoint; without it, `--yes` prefers the pinned stdio package. Optional inputs and headers without values are skipped in non-interactive mode; required inputs and URL variables need a value or default. Top-level `environmentVariables` are inherited by package candidates. Ambiguous or uncorroborated candidates require interactive selection or an explicit `--command`. Existing conflicting entries require confirmation or `--overwrite`. Configuration alone does not verify that the server starts.
+## Quick start
 
-Agent names accept `claude` for `claude-code` and `gemini` for `gemini-cli`. Set `GITHUB_TOKEN` or `GH_TOKEN` to raise the GitHub API rate limit used when listing Go `cmd/` directories or monorepo workspaces. Metadata containing only unsupported package types (for example OCI-only servers) or placeholder versions (such as `$VERSION`) is rejected with a clear error rather than guessed. Remote URL variables declared in `server.json` are supported when they have a default or are supplied interactively; secret URL variables are rejected.
+```sh
+# Install for explicit agents (repeat -a)
+npx mcps add owner/repo -a codex -a claude-code
 
-## Go metadata
+# Custom name and a PyPI executable
+npx mcps add owner/repo --name my-server --command uvx --arg my-server -a cursor
 
-A Go repository can provide `mcps.json` at its root. This is an mcps-specific format, not an official MCP Registry package format:
+# A package inside a monorepo
+npx mcps add owner/repo/tree/main/packages/server -a codex -y
 
-```json
-{
-  "version": 1,
-  "go": {
-    "package": "github.com/owner/repo/cmd/server",
-    "version": "v1.2.3",
-    "requires": ["go", "gopls"]
-  }
-}
+# A remote HTTP endpoint
+npx mcps add owner/repo --transport http -a codex -y
+
+# User-wide configuration, no review
+npx mcps add owner/repo -g -a codex -a claude -y
+
+# Remove (alias: uninstall); asks for confirmation without --yes
+npx mcps remove my-server -a codex -y
 ```
 
-The package path must be within the module in `go.mod`, and that module must belong to the source GitHub repository. The version may be a concrete version or `latest`. Add other necessary executable prerequisites to `requires`.
+Without `-a`, mcps lets you pick from the agents it detects (or from all
+supported agents if none are found). `--yes` skips review only when the result
+is unambiguous or the package is corroborated; it never invents missing values.
 
-Run `npm test` for the offline tests and `npm run typecheck` to check the core use case and adapters against their TypeScript interfaces. See [the approved specification](specs/mcps/SPEC.md) for intended behavior.
+## Commands and options
 
-Dangerous environment variables that can change runtime or network behavior are rejected unless explicitly allowed with repeatable `--allow-env NAME`. Review displayed metadata values before installing; only values entered at secret prompts are redacted.
+```text
+Usage: mcps add <owner/repo|URL> [options]
+       mcps remove <name> [--agent <agent> ...] [--global] [--yes]
+```
 
-Automatic selection requires exact npm or PyPI versions; Go `latest` requires confirmation. Go extension modules must belong to the source GitHub repository.
-Tree URL refs must be verified GitHub branches or tags. Non-default refs require interactive confirmation; object IDs and `refs/` names are rejected.
-Registry entries outside the source owner's `io.github.<owner>/` namespace require interactive confirmation. An incomplete registry search blocks automatic fallback; retry interactively or use `--command`.
+| Option | Description |
+| --- | --- |
+| `-a, --agent <agent>` | Target agent: `codex`, `claude-code` (`claude`), `opencode`, `cursor`, `gemini-cli` (`gemini`); repeatable |
+| `-g, --global` | Use user-wide configuration instead of project configuration |
+| `-n, --name <name>` | Override the server name |
+| `--transport <t>` | Filter candidates: `stdio`, `http`, or `sse` |
+| `--command <path>` | Explicit server executable (requires `--name`) |
+| `--arg <value>` | Command argument; repeatable |
+| `--env <KEY=VALUE>` | Server environment variable; repeatable |
+| `--allow-env <NAME>` | Allow a dangerous environment variable; repeatable |
+| `-y, --yes` | Skip review when unambiguous or corroborated |
+| `--overwrite` | Replace a conflicting existing entry |
+| `-h, --help` | Show help |
 
-Remote endpoints require HTTPS, except HTTP on localhost, 127.0.0.1 or [::1]. With `--yes`, select `--transport http` or `--transport sse` for a bare URL. GitHub hostname lookalikes are rejected. URL variable values are percent-encoded.
+Exit status is `0` on success and nonzero on failure or cancellation. A failed
+multi-agent install reports each agent's outcome and leaves successful writes in
+place, so a retry is safe.
 
-Project configuration paths must not contain symlinks, including dangling links. To avoid losing comments when the underlying adapter rewrites TOML, mcps refuses to change a Codex TOML file containing `#` (including `#` in a string); edit such files manually. JSON/JSONC files containing comments are also refused for the same reason. The 0.1 release supports Linux. Windows is unsupported because executable detection is incomplete; macOS has not been tested.
+## How it works
 
-Prompted secrets are stored in plaintext in the client configuration file. Mcps restricts an existing file to mode 0600 before writing, creates new files owner-only, repairs permissions when an identical entry already exists, and fails loudly if it cannot. Project files that are not confirmed git-ignored produce a warning. Symlinks are refused for project configuration paths and for the final global configuration file; parent directories of global configuration are not checked.
+1. Read standard `server.json` metadata, or match an exact repository URL in the
+   MCP registry.
+2. If needed, inspect npm, PyPI, or Go package metadata. Multiple candidates
+   require a choice or an explicit command.
+3. Show the source, command or endpoint, environment names, agents, and scope.
+4. Write the configuration through `add-mcp`, preserving unrelated entries.
 
-Trust model: npm `repository` and PyPI project URLs are publisher-supplied, so a match is corroboration, not proof of ownership; PyPI executable names come from the repository's `pyproject.toml`, not the published release. For pinned npm releases, mcps asks the installed npm CLI to verify the signed registry digest using an isolated synthetic package tree; it does not download or run the target package and does not independently authenticate the source repository. For pinned PyPI releases with an attestation, mcps downloads one selected distribution file with a 50 MiB limit and uses `pypi-attestations`, if installed, to check it against the source repository; it does not automatically install that verifier. Missing and unavailable checks are reported; a verifier rejection or malformed PyPI provenance envelope blocks configuration. These are checks at configuration time, not enforcement of later `npx` or `uvx` downloads, alternative PyPI files, or dependencies. Verifier tools and their trust roots must themselves be trusted and kept up to date. Scratch files are moved to trash when the `trash` command is available; otherwise they remain in the system temporary directory. A bare URL or `--env KEY=VALUE` secret can still appear in shell history or process listings.
+Details — including tree URLs, monorepos, Go `mcps.json`, transport selection,
+and conflict rules — are in [How mcps resolves a server](docs/resolution.md).
 
-The resolved remote URL is shown before any credential prompt and is stored exactly as shown. Registry searches are bounded (10 pages, 100 entries, no repeated cursors, strict response shape); an incomplete search blocks `--yes`.
+## Documentation
 
-When using `--command`, provide `--name`; the positional source is ignored. Pnpm workspace lines longer than 4096 characters are ignored.
+| Document | Contents |
+| --- | --- |
+| [Resolution rules](docs/resolution.md) | Metadata sources, tree URLs, monorepos, Go metadata, transports, conflicts |
+| [Security and trust model](docs/security.md) | Secrets, file permissions, provenance checks, network limits, platform support |
+| [Releasing to npm](docs/releasing.md) | Release checklist and 2FA publishing |
+| [Specification](specs/mcps/SPEC.md) | Approved behavior and acceptance criteria |
 
-Pinned npm packages named in server metadata require a matching published repository for automatic selection.
+## Development
 
-Verified tree references are resolved to a commit before repository files are read; the preview shows the ref and short commit ID.
+```sh
+npm test          # offline tests
+npm run typecheck # check core and adapters against their interfaces
+```
 
-## Release preparation and license
-
-See the [npm release checklist](docs/releasing.md). Released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE).
