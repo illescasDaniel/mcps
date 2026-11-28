@@ -14,6 +14,19 @@ function canonical(server) {
 	return server.type === 'stdio' ? { command: server.command, args: server.args, env: server.env } : { type: server.type, url: server.url, headers: server.headers };
 }
 
+/** Compare launch commands without environment values; package versions do not change identity. */
+function launchIdentity(server) {
+	const command = Array.isArray(server.command) ? server.command[0] : server.command;
+	const args = Array.isArray(server.command) ? server.command.slice(1) : (server.args || []);
+	if (typeof command !== 'string' || !Array.isArray(args) || !args.every(x => typeof x === 'string')) return null;
+	const base = command.split(/[\\/]/).at(-1);
+	if (base === 'npx' || base === 'uvx') {
+		const parts = args.filter(x => x !== '-y' && x !== '--yes');
+		return JSON.stringify([base, ...parts.map(x => x.replace(/(@|==)\d[\w.+-]*$/, ''))]);
+	}
+	return JSON.stringify([command, ...args]);
+}
+
 /** @satisfies {import('./ports/index.js').RuntimePort} */
 export const runtime = {
 	detectAgents: async scope => {
@@ -92,7 +105,7 @@ export const config = {
 		const local = scope === 'project';
 		let raw;
 		try { raw = await readFile(entry.configPath, 'utf8'); }
-		catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return { kind: 'absent' }; throw new Error('Cannot safely parse agent configuration'); }
+		catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return { kind: 'absent', path: entry.configPath, duplicates: [] }; throw new Error('Cannot safely parse agent configuration'); }
 		let parsed;
 		try {
 			if (agents[agent].format === 'toml') parsed = TOML.parse(raw);
@@ -110,15 +123,19 @@ export const config = {
 		}
 		let cursor = parsed;
 		for (const segment of key.split('.')) {
-			if (!(segment in cursor)) return { kind: 'absent' };
+			if (!(segment in cursor)) return { kind: 'absent', path: entry.configPath, duplicates: [] };
 			cursor = cursor[segment];
 			if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) throw new Error('Invalid server container');
 		}
 		const existing = Object.hasOwn(cursor, name) ? cursor[name] : null;
-		if (!existing) return { kind: 'absent' };
+		if (!existing) {
+			const identity = server.type === 'stdio' ? launchIdentity(server) : null;
+			const duplicates = identity ? Object.entries(cursor).flatMap(([otherName, value]) => value && typeof value === 'object' && !Array.isArray(value) && launchIdentity(value) === identity ? [{ name: otherName, launch: identity }] : []) : [];
+			return { kind: 'absent', path: entry.configPath, duplicates };
+		}
 		if (typeof existing !== 'object' || Array.isArray(existing)) throw new Error('Invalid server container');
 		const expected = agents[agent].transformConfig(name, canonical(server), { local, configKey: key });
-		return isDeepStrictEqual(existing, expected) ? { kind: 'identical' } : { kind: 'conflict', server };
+		return isDeepStrictEqual(existing, expected) ? { kind: 'identical', path: entry.configPath } : { kind: 'conflict', server, path: entry.configPath };
 	},
 	async protect(agent, scope) {
 		await guardConfig(agent, scope);

@@ -158,3 +158,13 @@ test('OpenCode refuses symlinks in alternate config paths', async () => {
 		await assert.rejects(config.write('opencode', 'project', 'test', server), /symlink/i);
 	} finally { process.chdir(cwd); }
 });
+
+test('finds differently named registrations with matching normalized package launches', async () => {
+	const cwd = process.cwd(); const dir = await mkdtemp(join(tmpdir(), 'mcps-duplicates-')); process.chdir(dir);
+	try {
+		await writeFile('.mcp.json', JSON.stringify({ mcpServers: { old: { command: 'uvx', args: ['--from', 'example==1.0.0', 'example'] }, other: { command: 'node', args: ['other.js'] } } }));
+		const result = await config.inspect('claude-code', 'project', 'new', { type: 'stdio', command: 'uvx', args: ['--from', 'example==2.0.0', 'example'], env: {} });
+		assert.deepEqual(result.duplicates.map(x => x.name), ['old']);
+		assert.equal(result.path, join(dir, '.mcp.json'));
+	} finally { process.chdir(cwd); }
+});

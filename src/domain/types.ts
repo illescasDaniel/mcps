@@ -94,17 +94,20 @@ export interface InstallRequest {
 }
 
 export type ExistingEntry =
-	| { kind: 'absent' }
-	| { kind: 'identical' }
-	| { kind: 'conflict'; server: Server };
+	| { kind: 'absent'; path?: string; duplicates?: { name: string; launch: string }[] }
+	| { kind: 'identical'; path?: string }
+	| { kind: 'conflict'; server: Server; path?: string };
 
 export interface TargetResult {
 	agent: Agent;
 	status: 'written' | 'unchanged' | 'failed' | 'skipped';
 	message?: string;
+	path?: string;
 }
 
 export interface InstallResult {
+	package?: { registryType: 'npm' | 'pypi'; identifier: string; version: string };
+	scope: Scope;
 	targets: TargetResult[];
 	success: boolean;
 }

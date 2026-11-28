@@ -13,11 +13,10 @@ CLI**.
 ## Example: install CodeNav
 
 [CodeNav](https://github.com/illescasDaniel/codenav-mcp) is a Python
-code-navigation MCP server. Install it for Codex and Claude Code with one
-command:
+code-navigation MCP server. Choose agents interactively and install into the current project:
 
 ```sh
-npx @danielxir96/mcps add illescasDaniel/codenav-mcp -a codex -a claude-code
+npx @danielxir96/mcps add illescasDaniel/codenav-mcp
 ```
 
 `mcps` reads the repository's `server.json`, finds the pinned PyPI release, and
@@ -26,6 +25,8 @@ proposes:
 ```text
 uvx --from codenav-mcp==1.0.4 codenav-mcp
 ```
+
+The installer asks for required settings and offers optional settings under advanced configuration. It shows the package version and provenance status before confirmation. Unavailable provenance does not block installation; invalid provenance does. For likely duplicate launches under another name, choose whether to reuse the existing registration, replace it, or keep both.
 
 After you confirm, the equivalent configuration is written for each agent (the
 Codex form looks like this):
@@ -128,8 +129,9 @@ place, so a retry is safe.
    MCP registry.
 2. If needed, inspect npm, PyPI, or Go package metadata. Multiple candidates
    require a choice or an explicit command.
-3. Show the source, command or endpoint, environment names, agents, and scope.
-4. Write the configuration through `add-mcp`, preserving unrelated entries.
+3. Select agents early, then collect required inputs and optionally configure advanced settings.
+4. Show the source, pinned package version, command or endpoint, agents, and scope.
+5. Review likely duplicate launches and write configuration through `add-mcp`, preserving unrelated entries. The summary lists paths and the activation step.
 
 Details — including tree URLs, monorepos, Go `mcps.json`, transport selection,
 and conflict rules — are in [How mcps resolves a server](docs/resolution.md).

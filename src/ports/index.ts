@@ -14,6 +14,8 @@ export interface UserInteractionPort {
 	chooseCandidate(candidates: Candidate[]): Promise<Candidate | null>;
 	chooseAgents(available: Agent[], detected: Agent[]): Promise<Agent[] | null>;
 	confirmPreview(candidate: Candidate, agents: Agent[], scope: Scope): Promise<boolean>;
+	configureOptional?(names: string[]): Promise<boolean>;
+	chooseDuplicate?(agent: Agent, name: string, launch: string): Promise<'reuse' | 'replace' | 'both' | null>;
 	confirmOverwrite(agent: Agent, name: string): Promise<boolean>;
 	inputSecret(label: string): Promise<string>;
 	inputValue(label: string): Promise<string>;

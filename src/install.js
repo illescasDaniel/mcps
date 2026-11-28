@@ -7,7 +7,7 @@ const asSecret = input => ({ ...input, isSecret: true, variables: Object.fromEnt
 /** @param {string} label @param {import('./domain/types.js').InputDescriptor} descriptor @param {import('./ports/index.js').UserInteractionPort} interaction @param {boolean} yes @param {boolean} [allowSkip] @returns {Promise<{value: string, secret: boolean} | null>} */
 async function resolveValue(label, descriptor, interaction, yes, allowSkip = false) {
 	let value = descriptor.value ?? descriptor.default;
-	let secret = false;
+	let secret = !!descriptor.isSecret;
 	if (value === undefined) {
 		if (allowSkip && !descriptor.isRequired && (yes || !interaction.isInteractive())) return null;
 		if (yes || !interaction.isInteractive()) throw new Error(`Missing required input: ${label}`);
@@ -34,6 +34,13 @@ export async function install(request, ports) {
 	const agents = request.agents.map(normalizeAgent);
 	if (agents.some(agent => !supportedAgents.includes(agent))) throw new Error('Invalid agent');
 	if (Object.keys(request.env).some(key => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) throw new Error('Invalid environment key');
+	let selected = agents;
+	if (!selected.length) {
+		const detected = (await runtime.detectAgents(request.scope)).filter(x => supportedAgents.includes(x));
+		if (request.yes) selected = detected;
+		else if (interaction.isInteractive()) selected = await interaction.chooseAgents(supportedAgents, detected) || [];
+		if (!selected.length) throw new Error('No agents selected');
+	}
 	/** @type {import('./domain/types.js').Candidate} */
 	let candidate;
 	/** @type {string | undefined} */
@@ -86,10 +93,11 @@ export async function install(request, ports) {
 	const provenancePackage = candidate.provenancePackage || (candidate.package && candidate.pinned && candidate.package.version ? { registryType: candidate.package.registryType, identifier: candidate.package.identifier, version: candidate.package.version } : undefined);
 	if (sourceRepository && provenancePackage && ports.provenance) {
 		const result = await ports.provenance(provenancePackage, sourceRepository);
-		interaction.report(`Provenance ${result.status}: ${result.detail}`);
+		interaction.report(`Provenance ${result.status}: ${result.detail}${result.status === 'unavailable' || result.status === 'missing' ? '; installation can continue without verified provenance' : ''}`);
 		if (result.status === 'invalid') throw new Error(`Invalid package provenance: ${result.detail}`);
 	}
-	else if (sourceRepository && candidate.package && !candidate.pinned) interaction.report('Provenance unavailable: package version is not pinned');
+	else if (sourceRepository && candidate.package && !candidate.pinned) interaction.report('Provenance unavailable: package version is not pinned; installation can continue without verified provenance');
+	if (provenancePackage) interaction.report(`Package: ${provenancePackage.identifier}@${provenancePackage.version} (${provenancePackage.registryType})`);
 	if (candidate.corroborated) interaction.report('Using corroborated package metadata; no server.json or mcps.json found.');
 	if (request.name) candidate = { ...candidate, name: request.name };
 	if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(candidate.name)) throw new Error('Invalid server name');
@@ -143,12 +151,15 @@ export async function install(request, ports) {
 	if (candidate.server.type === 'stdio') {
 		const dangerous = key => /^(?:HOME|XDG_.*|USERPROFILE|APPDATA|LOCALAPPDATA|TMPDIR|TEMP|TMP|NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|NODE_REPL.*|COREPACK_.*|NPM_.*|YARN_.*|LD_.*|DYLD_.*|PATH|PYTHON.*|UV_.*|PIP_.*|GO.*|BASH_ENV|ENV|.*_PROXY|SSL_CERT.*|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|GIT_.*)$/i.test(key.normalize('NFKC'));
 		for (const key of [...Object.keys(candidate.server.env), ...Object.keys(request.env), ...(candidate.pendingEnv || []).map(x => x.name), ...(candidate.requiredEnv || [])]) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error(`Invalid environment key: ${key}`); else if (dangerous(key) && !(request.allowEnv || []).includes(key)) throw new Error(`Dangerous environment variable ${key}; use --allow-env ${key} to permit it`);
-		candidate.sensitiveEnv = [];
+		candidate.sensitiveEnv = (candidate.pendingEnv || []).filter(input => input.isSecret && Object.hasOwn(request.env, input.name)).map(input => input.name);
 		candidate = { ...candidate, server: { ...candidate.server, args: [...candidate.server.args, ...(request.command ? [] : request.args)], env: { ...candidate.server.env, ...request.env } } };
 		if (candidate.server.type !== 'stdio') throw new Error('Invalid stdio server');
 		const env = candidate.server.env;
+		const optional = (candidate.pendingEnv || []).filter(input => !input.isRequired && input.value === undefined && input.default === undefined && !Object.hasOwn(env, input.name));
+		const advanced = optional.length > 0 && !request.yes && interaction.isInteractive() && !!interaction.configureOptional && await interaction.configureOptional(optional.map(input => input.name));
 		for (const input of candidate.pendingEnv || []) if (!Object.hasOwn(env, input.name)) {
-			const resolved = await resolveValue(input.name, asSecret(input), interaction, request.yes, true);
+			if (optional.includes(input) && !advanced) continue;
+			const resolved = await resolveValue(input.name, input, interaction, request.yes, true);
 			if (resolved?.secret) candidate.sensitiveEnv?.push(input.name);
 			if (resolved !== null) Object.defineProperty(env, input.name, { value: resolved.value, writable: true, enumerable: true, configurable: true });
 		}
@@ -172,13 +183,6 @@ export async function install(request, ports) {
 	const launch = candidate.server.type === 'stdio' ? candidate.server.command : null;
 	if (launch && !await runtime.hasExecutable(launch)) throw new Error(`Missing launch runtime: ${launch}`);
 	for (const executable of candidate.requires) if (!await runtime.hasExecutable(executable)) interaction.report(`Missing prerequisite: ${executable}`);
-	let selected = agents;
-	if (!selected.length) {
-		const detected = (await runtime.detectAgents(request.scope)).filter(x => supportedAgents.includes(x));
-		if (request.yes) selected = detected;
-		else if (interaction.isInteractive()) selected = await interaction.chooseAgents(supportedAgents, detected) || [];
-		if (!selected.length) throw new Error('No agents selected');
-	}
 	const summary = candidate.server.type === 'stdio' ? `${candidate.server.command} ${candidate.server.args.map((arg, i) => candidate.sensitiveArgs?.includes(i) ? '[redacted]' : arg).join(' ')}; environment: ${JSON.stringify(Object.fromEntries(Object.entries(candidate.server.env).map(([key, value]) => [key, candidate.sensitiveEnv?.includes(key) ? '[redacted]' : value])))}` : `${candidate.server.type} ${new URL(candidate.server.url).href}; headers: ${JSON.stringify(Object.fromEntries(Object.entries(candidate.server.headers).map(([key, value]) => [key, candidate.sensitiveHeaders?.includes(key) ? '[redacted]' : value])))}`;
 	interaction.report(`Server: ${candidate.name}; source: ${candidate.source}; evidence: ${candidate.evidence.join(', ')}; ${summary}; agents: ${selected.join(', ')}; scope: ${request.scope}`);
 	if (!request.yes && (!interaction.isInteractive() || !await interaction.confirmPreview(candidate, selected, request.scope))) throw new Error('Cancelled or confirmation required');
@@ -186,14 +190,23 @@ export async function install(request, ports) {
 	const targets = [];
 	for (const agent of [...new Set(selected)]) {
 		try {
-			const existing = await config.inspect(agent, request.scope, candidate.name, candidate.server);
+			let name = candidate.name;
+			let existing = await config.inspect(agent, request.scope, name, candidate.server);
+			if (existing.kind === 'absent' && existing.duplicates?.length && !request.yes && interaction.isInteractive() && interaction.chooseDuplicate) {
+				const duplicate = existing.duplicates[0];
+				const choice = await interaction.chooseDuplicate(agent, duplicate.name, duplicate.launch);
+				if (choice === 'reuse') { targets.push({ agent, status: 'unchanged', message: `Reused ${duplicate.name}`, path: existing.path }); continue; }
+				if (choice === 'replace') { name = duplicate.name; existing = await config.inspect(agent, request.scope, name, candidate.server); }
+				else if (choice !== 'both') { targets.push({ agent, status: 'skipped', message: 'Duplicate requires a choice', path: existing.path }); continue; }
+			}
+
 			const secret = !!(candidate.sensitiveArgs?.length || candidate.sensitiveEnv?.length || candidate.sensitiveHeaders?.length);
-			if (existing.kind === 'identical') { if (secret) { const warning = await config.protect?.(agent, request.scope); if (typeof warning === 'string') interaction.report(warning); } targets.push({ agent, status: 'unchanged' }); continue; }
-			if (existing.kind === 'conflict' && !request.overwrite && (request.yes || !interaction.isInteractive() || !await interaction.confirmOverwrite(agent, candidate.name))) { targets.push({ agent, status: 'skipped', message: 'Existing entry differs' }); continue; }
-			const warning = await config.write(agent, request.scope, candidate.name, candidate.server, secret);
+			if (existing.kind === 'identical') { if (secret) { const warning = await config.protect?.(agent, request.scope); if (typeof warning === 'string') interaction.report(warning); } targets.push({ agent, status: 'unchanged', path: existing.path }); continue; }
+			if (existing.kind === 'conflict' && name === candidate.name && !request.overwrite && (request.yes || !interaction.isInteractive() || !await interaction.confirmOverwrite(agent, candidate.name))) { targets.push({ agent, status: 'skipped', message: 'Existing entry differs', path: existing.path }); continue; }
+			const warning = await config.write(agent, request.scope, name, candidate.server, secret);
 			if (typeof warning === 'string') interaction.report(warning);
-			targets.push({ agent, status: 'written' });
+			targets.push({ agent, status: 'written', path: existing.path });
 		} catch (error) { targets.push({ agent, status: 'failed', message: error instanceof Error ? error.message : 'Unable to safely update configuration' }); }
 	}
-	return { targets, success: targets.every(x => x.status === 'written' || x.status === 'unchanged') };
+	return { targets, package: provenancePackage, scope: request.scope, success: targets.every(x => x.status === 'written' || x.status === 'unchanged') };
 }

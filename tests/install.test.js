@@ -173,3 +173,23 @@ test('given unavailable provenance, when installing a pinned package, then the r
 	assert.equal((await install(request, ports)).success, true);
 	assert.ok(messages.some(message => message.includes('Provenance unavailable: verifier missing')));
 });
+
+test('selects agents before required input and offers optional settings separately', async () => {
+	const ports = fixture(); const events = [];
+	ports.discovery.readServerManifest = async () => ({ ...candidate, pendingEnv: [{ name: 'WORKSPACE', isRequired: true }, { name: 'DEFAULTED', default: 'default' }, { name: 'OPTIONAL' }, { name: 'TOKEN', isSecret: true }], requiredEnv: ['WORKSPACE'] });
+	ports.runtime.detectAgents = async () => ['codex'];
+	ports.interaction = { ...ports.interaction, isInteractive: () => true, chooseAgents: async () => { events.push('agents'); return ['codex']; }, configureOptional: async () => { events.push('advanced'); return false; }, inputValue: async name => { events.push(name); return '/project'; }, inputSecret: async () => { throw new Error('unexpected secret prompt'); } };
+	await install({ ...request, agents: [], yes: false }, ports);
+	assert.ok(events.indexOf('agents') < events.indexOf('WORKSPACE'));
+	assert.deepEqual(ports.writes[0][3].env, { WORKSPACE: '/project', DEFAULTED: 'default' });
+	assert.equal(ports.writes[0][4], false);
+});
+
+test('advanced optional secret is protected and duplicate choice replaces the existing name', async () => {
+	const ports = fixture();
+	ports.discovery.readServerManifest = async () => ({ ...candidate, pendingEnv: [{ name: 'TOKEN', isSecret: true }] });
+	ports.interaction = { ...ports.interaction, isInteractive: () => true, configureOptional: async () => true, inputSecret: async () => 'private', chooseDuplicate: async () => 'replace' };
+	ports.config.inspect = async (_agent, _scope, name) => name === 'example' ? { kind: 'absent', duplicates: [{ name: 'old', launch: 'node server.js' }] } : { kind: 'conflict', server: candidate.server };
+	await install({ ...request, agents: ['codex'], yes: false }, ports);
+	assert.equal(ports.writes[0][2], 'old'); assert.equal(ports.writes[0][4], true);
+});

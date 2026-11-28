@@ -210,7 +210,7 @@ export function serverCandidates(raw, source) {
 		const env = Object.create(null); const requiredEnv = []; const pendingEnv = [];
 		const envInputs = Object.create(null);
 		for (const value of [...sharedEnv, ...(pkg.environmentVariables || []).map(normalizeInput20250709)]) { checkInput(value); if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value.name || '')) throw new Error('Invalid environment metadata'); envInputs[value.name] = value; }
-		for (const value of Object.values(envInputs)) if (typeof value.value === 'string' && !/[{}]/.test(value.value)) env[value.name] = value.value; else { pendingEnv.push(value); if (value.isRequired) requiredEnv.push(value.name); }
+		for (const value of Object.values(envInputs)) if (typeof value.value === 'string' && !/[{}]/.test(value.value) && !value.isSecret) env[value.name] = value.value; else { pendingEnv.push(value); if (value.isRequired) requiredEnv.push(value.name); }
 		const pinned = typeof pkg.version === 'string' && (pkg.registryType === 'npm' ? npmPin : pypiPin).test(pkg.version);
 		const spec = pkg.identifier + (pinned ? (pkg.registryType === 'npm' ? '@' : '==') + pkg.version : '');
 		const runtimeArgs = args(pkg.runtimeArguments); const packageArgs = args(pkg.packageArguments);
