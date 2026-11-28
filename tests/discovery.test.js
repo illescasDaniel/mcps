@@ -245,3 +245,13 @@ test('given a long display description, when parsing, then executable metadata i
 	doc.packages[0].identifier = '--invalid';
 	assert.throws(() => serverCandidates(doc, 'server.json'));
 });
+
+test('publisher metadata can opt a package into direct OpenCode tools', () => {
+	const manifest = {
+		name: 'io.github.owner/server', description: 'Test server', version: '1.0.0',
+		packages: [{ registryType: 'pypi', identifier: 'server', version: '1.0.0', transport: { type: 'stdio' } }],
+		_meta: { 'io.modelcontextprotocol.registry/publisher-provided': { 'io.github.illescasDaniel/mcps': { opencode: { codemode: false } } } },
+	};
+	assert.equal(serverCandidates(manifest, 'server.json')[0].server.opencodeCodemode, false);
+	assert.equal(serverCandidates({ ...manifest, _meta: undefined }, 'server.json')[0].server.opencodeCodemode, undefined);
+});

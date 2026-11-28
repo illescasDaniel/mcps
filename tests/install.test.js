@@ -1,5 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { config } from '../src/adapters.js';
+import { serverCandidates } from '../src/discovery.js';
 import { install } from '../src/install.js';
 
 const candidate = { name: 'example', source: 'server.json', evidence: [], requires: [], authoritative: true, pinned: true, server: { type: 'stdio', command: 'node', args: ['server.js'], env: {} } };
@@ -192,4 +197,49 @@ test('advanced optional secret is protected and duplicate choice replaces the ex
 	ports.config.inspect = async (_agent, _scope, name) => name === 'example' ? { kind: 'absent', duplicates: [{ name: 'old', launch: 'node server.js' }] } : { kind: 'conflict', server: candidate.server };
 	await install({ ...request, agents: ['codex'], yes: false }, ports);
 	assert.equal(ports.writes[0][2], 'old'); assert.equal(ports.writes[0][4], true);
+});
+
+test('given a package requesting direct OpenCode tools, when installed and reinstalled, then only its OpenCode entry is updated', async () => {
+	const manifest = {
+		name: 'io.github.owner/example', description: 'Example server', version: '1.0.0',
+		packages: [{ registryType: 'pypi', identifier: 'example', version: '1.0.0', transport: { type: 'stdio' } }],
+		_meta: { 'io.modelcontextprotocol.registry/publisher-provided': { 'io.github.illescasDaniel/mcps': { opencode: { codemode: false } } } },
+	};
+	const ports = fixture({ config });
+	ports.discovery.readServerManifest = async () => {
+		const [server] = serverCandidates(manifest, 'server.json');
+		return { ...server, executables: ['example'] };
+	};
+	const targets = { ...request, agents: ['opencode', 'claude-code'] };
+	const cwd = process.cwd();
+	const project = await mkdtemp(join(tmpdir(), 'mcps-opencode-install-'));
+	process.chdir(project);
+	try {
+		const fresh = await install(targets, ports);
+		assert.equal(fresh.success, true, JSON.stringify(fresh.targets));
+		assert.deepEqual(fresh.targets.map(target => target.status), ['written', 'written']);
+
+		const [opencode, claude] = fresh.targets;
+		const configured = JSON.parse(await readFile(opencode.path, 'utf8'));
+		const entries = configured.mcp.servers ?? configured.mcp;
+		const entry = entries.example;
+		assert.equal(entry.codemode, false);
+		assert.deepEqual(entry.command, ['uvx', '--from', 'example==1.0.0', 'example']);
+		const claudeConfig = await readFile(claude.path, 'utf8');
+		assert.equal(Object.hasOwn(JSON.parse(claudeConfig).mcpServers.example, 'codemode'), false);
+
+		delete entry.codemode;
+		await writeFile(opencode.path, JSON.stringify(configured));
+		const updated = await install(targets, ports);
+		assert.equal(updated.success, true, JSON.stringify(updated.targets));
+		assert.deepEqual(updated.targets.map(target => target.status), ['written', 'unchanged']);
+		entry.codemode = false;
+		assert.deepEqual(JSON.parse(await readFile(opencode.path, 'utf8')), configured);
+		assert.equal(await readFile(claude.path, 'utf8'), claudeConfig);
+
+		const repeated = await install(targets, ports);
+		assert.deepEqual(repeated.targets.map(target => target.status), ['unchanged', 'unchanged']);
+	} finally {
+		process.chdir(cwd);
+	}
 });

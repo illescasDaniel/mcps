@@ -17,6 +17,7 @@ export interface StdioServer {
 	command: string;
 	args: string[];
 	env: Record<string, string>;
+	opencodeCodemode?: false;
 }
 
 export interface RemoteServer {
@@ -95,7 +96,7 @@ export interface InstallRequest {
 
 export type ExistingEntry =
 	| { kind: 'absent'; path?: string; duplicates?: { name: string; launch: string }[] }
-	| { kind: 'identical'; path?: string }
+	| { kind: 'identical' | 'update'; path?: string }
 	| { kind: 'conflict'; server: Server; path?: string };
 
 export interface TargetResult {

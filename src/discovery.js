@@ -189,6 +189,7 @@ export function serverCandidates(raw, source) {
 	/** @type {import('./domain/types.js').Candidate[]} */
 	const result = []; const skipped = new Set();
 	if ((doc.packages !== undefined && !Array.isArray(doc.packages)) || (doc.remotes !== undefined && !Array.isArray(doc.remotes)) || (doc.environmentVariables !== undefined && !Array.isArray(doc.environmentVariables))) throw new Error('Invalid server metadata');
+	const directOpenCodeTools = doc._meta?.['io.modelcontextprotocol.registry/publisher-provided']?.['io.github.illescasDaniel/mcps']?.opencode?.codemode === false;
 	const sharedEnv = (doc.environmentVariables || []).map(normalizeInput20250709);
 	for (const value of sharedEnv) { checkInput(value); if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value.name || '')) throw new Error('Invalid environment metadata'); }
 	for (const pkg of doc.packages || []) {
@@ -214,7 +215,7 @@ export function serverCandidates(raw, source) {
 		const pinned = typeof pkg.version === 'string' && (pkg.registryType === 'npm' ? npmPin : pypiPin).test(pkg.version);
 		const spec = pkg.identifier + (pinned ? (pkg.registryType === 'npm' ? '@' : '==') + pkg.version : '');
 		const runtimeArgs = args(pkg.runtimeArguments); const packageArgs = args(pkg.packageArguments);
-		result.push({ name: doc.name.split('/').at(-1), source, evidence: [], requires: [], requiredEnv, pendingEnv, authoritative: true, pinned, package: { registryType: pkg.registryType, identifier: pkg.identifier, version: pkg.version, spec, runtimeArgs, packageArgs }, server: { type: 'stdio', command: pkg.registryType === 'npm' ? 'npx' : 'uvx', args: [], env } });
+		result.push({ name: doc.name.split('/').at(-1), source, evidence: [], requires: [], requiredEnv, pendingEnv, authoritative: true, pinned, package: { registryType: pkg.registryType, identifier: pkg.identifier, version: pkg.version, spec, runtimeArgs, packageArgs }, server: { type: 'stdio', command: pkg.registryType === 'npm' ? 'npx' : 'uvx', args: [], env, ...(directOpenCodeTools ? { opencodeCodemode: false } : {}) } });
 	}
 	for (const remote of doc.remotes || []) {
 		if (!['streamable-http', 'sse'].includes(remote.type) || typeof remote.url !== 'string' || !/^https?:\/\//.test(remote.url)) throw new Error('Unsupported or incomplete remote metadata');

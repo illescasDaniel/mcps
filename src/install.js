@@ -99,6 +99,9 @@ export async function install(request, ports) {
 	else if (sourceRepository && candidate.package && !candidate.pinned) interaction.report('Provenance unavailable: package version is not pinned; installation can continue without verified provenance');
 	if (provenancePackage) interaction.report(`Package: ${provenancePackage.identifier}@${provenancePackage.version} (${provenancePackage.registryType})`);
 	if (candidate.corroborated) interaction.report('Using corroborated package metadata; no server.json or mcps.json found.');
+	if (candidate.server.type === 'stdio' && candidate.server.opencodeCodemode === false && selected.includes('opencode')) {
+		interaction.report('OpenCode: expose this server’s tools directly (codemode: false).');
+	}
 	if (request.name) candidate = { ...candidate, name: request.name };
 	if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(candidate.name)) throw new Error('Invalid server name');
 	interaction.report(`Preparing server: ${candidate.name}; source: ${candidate.source}; evidence: ${candidate.evidence.join(', ')}; ${candidate.server.type === 'stdio' ? `${candidate.server.command} ${candidate.server.args.join(' ')}${candidate.package ? ` package: ${candidate.package.spec}` : ''}` : `${candidate.server.type} ${candidate.server.url}`}; scope: ${request.scope}; agents: ${agents.join(', ') || '(to be selected)'}`);

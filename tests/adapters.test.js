@@ -168,3 +168,27 @@ test('finds differently named registrations with matching normalized package lau
 		assert.equal(result.path, join(dir, '.mcp.json'));
 	} finally { process.chdir(cwd); }
 });
+
+test('OpenCode installation sets Code Mode off for opted-in servers only', async () => {
+	const cwd = process.cwd(); const dir = await mkdtemp(join(tmpdir(), 'mcps-opencode-mode-')); process.chdir(dir);
+	try {
+		const server = { type: 'stdio', command: 'node', args: ['server.js'], env: { EXAMPLE: 'value' }, opencodeCodemode: false };
+		await writeFile('opencode.json', JSON.stringify({ mcp: { servers: { keep: { type: 'local', command: ['other'] } } } }));
+		await config.write('opencode', 'project', 'test', server);
+		const original = await readFile('opencode.json', 'utf8');
+		const { servers } = JSON.parse(original).mcp;
+		assert.equal(servers.test.codemode, false);
+		assert.deepEqual(servers.test.environment, { EXAMPLE: 'value' });
+		assert.deepEqual(servers.keep, { type: 'local', command: ['other'] });
+		assert.equal((await config.inspect('opencode', 'project', 'test', server)).kind, 'identical');
+
+		const withComment = original.replace(/"codemode": false/, '"codemode": true // keep this');
+		await writeFile('opencode.json', withComment);
+		assert.equal((await config.inspect('opencode', 'project', 'test', server)).kind, 'update');
+		await config.write('opencode', 'project', 'test', server);
+		assert.equal(await readFile('opencode.json', 'utf8'), withComment.replace('"codemode": true', '"codemode": false'));
+
+		await config.write('claude-code', 'project', 'test', server);
+		assert.equal(Object.hasOwn(JSON.parse(await readFile('.mcp.json', 'utf8')).mcpServers.test, 'codemode'), false);
+	} finally { process.chdir(cwd); }
+});

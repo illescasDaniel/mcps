@@ -1,4 +1,5 @@
-import { access, chmod, lstat, readFile } from 'node:fs/promises';
+import { access, chmod, lstat, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { constants } from 'node:fs';
@@ -6,7 +7,7 @@ import { delimiter, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { agents, detectGlobalAgents, detectProjectAgents, listInstalledServers, removeServer, upsertServer } from 'add-mcp';
 import TOML from '@iarna/toml';
-import { parse as parseJsonc, createScanner, SyntaxKind } from 'jsonc-parser';
+import { parse as parseJsonc, createScanner, SyntaxKind, modify, applyEdits } from 'jsonc-parser';
 import { supportedAgents } from './agents.js';
 
 /** @param {import('./domain/types.js').Server} server */
@@ -85,6 +86,36 @@ async function guardTomlComments(agent, scope) {
 	} catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error; }
 }
 
+function openCodeEntryPath(document, name) {
+	const native = document?.mcp?.servers;
+	return native && Object.hasOwn(native, name) ? ['mcp', 'servers', name] : ['mcp', name];
+}
+
+async function disableOpenCodeCodeMode(path, name) {
+	const original = await readFile(path, 'utf8');
+	/** @type {import('jsonc-parser').ParseError[]} */
+	const errors = [];
+	const document = parseJsonc(original, errors, { allowTrailingComma: true });
+	const entryPath = openCodeEntryPath(document, name);
+	const entry = entryPath.reduce((value, key) => value?.[key], document);
+	if (errors.length || !entry || !['local', 'remote'].includes(entry.type)) throw new Error('Cannot locate the installed OpenCode server entry');
+	const edits = modify(original, [...entryPath, 'codemode'], false, {
+		formattingOptions: { insertSpaces: true, tabSize: 2, eol: original.includes('\r\n') ? '\r\n' : '\n' },
+	});
+	if (!edits.length) return;
+	const file = await lstat(path);
+	if (!file.isFile()) throw new Error('Cannot safely edit the OpenCode configuration');
+	const temporary = `${path}.${randomUUID()}.tmp`;
+	await writeFile(temporary, applyEdits(original, edits), { flag: 'wx', mode: file.mode & 0o777 });
+	try {
+		if (await readFile(path, 'utf8') !== original) throw new Error('OpenCode configuration changed during installation');
+		await rename(temporary, path);
+	} catch (error) {
+		await unlink(temporary);
+		throw error;
+	}
+}
+
 /** @satisfies {import('./ports/index.js').ClientConfigPort} */
 export const config = {
 	async remove(agent, scope, name) {
@@ -135,6 +166,10 @@ export const config = {
 		}
 		if (typeof existing !== 'object' || Array.isArray(existing)) throw new Error('Invalid server container');
 		const expected = agents[agent].transformConfig(name, canonical(server), { local, configKey: key });
+		if (agent === 'opencode' && server.type === 'stdio' && server.opencodeCodemode === false) {
+			const { codemode, ...launch } = existing;
+			if (isDeepStrictEqual(launch, expected)) return { kind: codemode === false ? 'identical' : 'update', path: entry.configPath };
+		}
 		return isDeepStrictEqual(existing, expected) ? { kind: 'identical', path: entry.configPath } : { kind: 'conflict', server, path: entry.configPath };
 	},
 	async protect(agent, scope) {
@@ -149,6 +184,16 @@ export const config = {
 	},
 	async write(agent, scope, name, server, secret = false) {
 		await guardConfig(agent, scope);
+		const directOpenCodeTools = agent === 'opencode' && server.type === 'stdio' && server.opencodeCodemode === false;
+		if (directOpenCodeTools) {
+			const existing = await config.inspect(agent, scope, name, server);
+			if (existing.kind === 'update' && existing.path) {
+				if (secret) await chmod(existing.path, 0o600);
+				await disableOpenCodeCodeMode(existing.path, name);
+				if (secret) return config.protect(agent, scope);
+				return;
+			}
+		}
 		await guardTomlComments(agent, scope);
 		if (!agents[agent].supportedTransports.includes(server.type)) throw new Error('Unsupported transport');
 		if (['__proto__', 'prototype', 'constructor'].includes(name) || Object.keys(server.type === 'stdio' ? server.env : server.headers).some(key => key === '__proto__')) throw new Error('Unsupported configuration key');
@@ -165,6 +210,7 @@ export const config = {
 		try { result = upsertServer(agent, name, canonical(server), { local: scope === 'project' }); }
 		finally { if (previousMask !== null) process.umask(previousMask); }
 		if (!result.success || result.droppedFields?.length) throw new Error('Configuration write failed');
+		if (directOpenCodeTools) await disableOpenCodeCodeMode(result.path, name);
 		if (secret) return config.protect(agent, scope);
 	}
 };
